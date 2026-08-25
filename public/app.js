@@ -237,7 +237,7 @@ function stopFrontendWork() {
   }
   state.status = null;
   state.health = null;
-  backupData = { storages: [], jobs: [], backups: [], snapshots: [], taskEvents: [], errors: [], fetchedAt: 0, loading: false, loaded: false };
+  backupData = { storages: [], jobs: [], backups: [], snapshots: [], taskEvents: [], taskEventsAvailable: false, taskEventsError: null, errors: [], fetchedAt: 0, loading: false, loaded: false };
   backupCache.storages.clear();
   backupCache.jobs.clear();
   backupCache.backups.clear();
@@ -265,6 +265,8 @@ function stopFrontendWork() {
   activeTask = null;
   logsData = [];
   backupShowAll = false;
+  backupShowAllGuests = false;
+  backupFilters = { server: 'all', guest: 'all', storage: 'all' };
   clearDashboardDom();
 }
 
@@ -685,7 +687,7 @@ function switchView(view) {
   cancelEnter($('backupSection'));
   document.querySelectorAll('#logsFilters, #logsTableWrap, .logs-pagination').forEach(cancelEnter);
   syncPrimaryNavView(view);
-  $('statsRow').hidden = view === 'health';
+  $('statsRow').hidden = view === 'health' || view === 'backup';
   $('serversSection').hidden = view !== 'dashboard';
   $('logsSection').hidden = view !== 'logs';
   $('healthSection').hidden = view !== 'health';
@@ -1365,6 +1367,24 @@ function closeShell() {
   const term = $('shellTerminal');
   while (term.firstChild) term.removeChild(term.firstChild);
 }
+
+function keepBackupFocusAboveMobileNav(target) {
+  if (currentView !== 'backup' || window.innerWidth > 760 || !target || !target.matches('button, select, input, textarea, a, [tabindex]')) return;
+  const dock = document.querySelector('.primary-nav');
+  if (!dock) return;
+  const dockRect = dock.getBoundingClientRect();
+  if (!dockRect.height) return;
+  const rect = target.getBoundingClientRect();
+  if (rect.top >= 0 && rect.bottom <= dockRect.top - 8) return;
+  target.scrollIntoView({
+    block: 'center',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+  });
+}
+
+document.addEventListener('focusin', (e) => {
+  if (e.target.closest && e.target.closest('#backupSection')) keepBackupFocusAboveMobileNav(e.target);
+});
 
 document.addEventListener('click', (e) => {
   const shellBtn = e.target.closest('[data-shell]');
@@ -2976,6 +2996,13 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  const backupOpenBtn = e.target.closest('[data-backup-open-guest]');
+  if (backupOpenBtn) {
+    const parts = backupOpenBtn.dataset.backupOpenGuest.split('|');
+    openGuestDetail(parts[0], parts[1], parts[2], Number(parts[3]));
+    return;
+  }
+
   const card = e.target.closest('.guest-card');
   if (card && !e.target.closest('button, .guest-action-menu')) {
     const key = card.dataset.key;
@@ -3696,10 +3723,12 @@ const backupCache = {
 };
 
 let backupData = {
-  storages: [], jobs: [], backups: [], snapshots: [], taskEvents: [],
+  storages: [], jobs: [], backups: [], snapshots: [], taskEvents: [], taskEventsAvailable: false, taskEventsError: null,
   errors: [], fetchedAt: 0, loading: false, loaded: false,
 };
 let backupShowAll = false;
+let backupShowAllGuests = false;
+let backupFilters = { server: 'all', guest: 'all', storage: 'all' };
 let backupFocusGuest = null; /* deep-link Health: { serverId, vmid, type } temporaneo */
 
 /* elenco guest reale da state.status (nessuna nuova call, nessun polling) */
@@ -3783,6 +3812,7 @@ async function loadBackupView(force) {
   } else {
     btn.classList.add('spinning');
   }
+  $('backupContent').setAttribute('aria-busy', 'true');
   try {
     const now = Date.now();
     backupData.errors = [];
@@ -3842,10 +3872,16 @@ async function loadBackupView(force) {
     }));
 
     /* task vzdump falliti 24h: riusa cache Health se fresca, altrimenti fetch on-demand (TTL 60s) */
+    backupData.taskEventsAvailable = false;
+    backupData.taskEventsError = null;
     if (healthTaskCache.data && now - healthTaskCache.fetchedAt < HEALTH_TASK_TTL_MS) {
       backupData.taskEvents = healthTaskCache.data;
+      backupData.taskEventsAvailable = true;
     } else if (!force && backupCache.tasks.data && now - backupCache.tasks.at < BACKUP_TTL.tasks) {
       backupData.taskEvents = backupCache.tasks.data;
+      backupData.taskEventsAvailable = !backupCache.tasks.error;
+      backupData.taskEventsError = backupCache.tasks.error || null;
+      if (backupCache.tasks.error) backupData.errors.push({ kind: 'tasks', error: backupCache.tasks.error });
     } else {
       try {
         const sec = Math.floor(now / 1000);
@@ -3855,9 +3891,13 @@ async function loadBackupView(force) {
         });
         backupCache.tasks = { at: Date.now(), data: d.events || [], error: false };
         backupData.taskEvents = d.events || [];
-      } catch (_) {
+        backupData.taskEventsAvailable = true;
+      } catch (e) {
         backupCache.tasks = { at: Date.now(), data: [], error: true };
         backupData.taskEvents = [];
+        backupData.taskEventsAvailable = false;
+        backupData.taskEventsError = e.message;
+        backupData.errors.push({ kind: 'tasks', error: e.message });
       }
     }
 
@@ -3888,13 +3928,14 @@ async function loadBackupView(force) {
     backupData.errors.push({ error: e.message });
     if (!backupData.loaded) {
       $('backupStatus').hidden = false;
-      $('backupStatus').textContent = '⚠️ ' + t('backup.loadError') + ': ' + e.message;
+      $('backupStatus').textContent = t('backup.loadError') + ': ' + e.message;
     }
     renderBackup();
   } finally {
     backupData.loading = false;
     btn.classList.remove('spinning');
     $('backupLoading').hidden = true;
+    $('backupContent').setAttribute('aria-busy', 'false');
   }
 }
 
@@ -3912,6 +3953,102 @@ function backupGuestNameFor(b, guests) {
   return guests.find((g) => g.serverId === b.serverId && String(g.vmid) === String(b.vmid) && (!b.guestType || g.type === b.guestType)) || null;
 }
 
+function backupStatusMarker(cls, label) {
+  return '<span class="backup-status-marker backup-status-marker--' + cls + '"><span class="backup-status-marker-dot" aria-hidden="true"></span>' + esc(label) + '</span>';
+}
+
+function backupGuestKey(g) {
+  return [g.serverId, g.type, g.vmid].join('|');
+}
+
+function backupGuestAction(g) {
+  if (!g) return '<span class="backup-muted">—</span>';
+  const key = [g.serverId, g.node, g.type, g.vmid].join('|');
+  return '<button type="button" class="ghost-btn backup-open-btn" data-backup-open-guest="' + esc(key) + '" aria-label="' + esc(t('backup.openGuest') + ': ' + g.name) + '">' + esc(t('backup.openGuest')) + '</button>';
+}
+
+function backupGuestCoverage(g, backups) {
+  const mine = backups.filter((b) => b.serverId === g.serverId && String(b.vmid) === String(g.vmid) && (!b.guestType || b.guestType === g.type));
+  const last = mine.length ? mine.reduce((a, b) => ((b.ctime || 0) > (a.ctime || 0) ? b : a)) : null;
+  const unknown = (backupData.errors || []).some((e) => {
+    if (e.kind === 'tasks') return false;
+    if (!e.serverId && !e.serverName) return true;
+    return e.serverId === g.serverId || e.serverName === g.serverName;
+  });
+  return { g, last, status: unknown ? 'unknown' : (mine.length ? 'covered' : 'missing') };
+}
+
+function backupFilterIsActive() {
+  return backupFilters.server !== 'all' || backupFilters.guest !== 'all' || backupFilters.storage !== 'all';
+}
+
+function backupMatches(item, includeStorage) {
+  if (backupFilters.server !== 'all' && item.serverId !== backupFilters.server) return false;
+  if (backupFilters.guest !== 'all') {
+    const parts = backupFilters.guest.split('|');
+    const guestType = item.guestType || (item.type === 'qemu' || item.type === 'lxc' ? item.type : null);
+    if (item.serverId !== parts[0] || String(item.vmid) !== String(parts[2])) return false;
+    if (guestType && guestType !== parts[1]) return false;
+  }
+  if (includeStorage && backupFilters.storage !== 'all') {
+    const parts = backupFilters.storage.split('|');
+    if (item.serverId !== parts[0] || String(item.storage || '') !== String(parts[1])) return false;
+  }
+  return true;
+}
+
+function backupTaskMatches(item) {
+  if (backupFilters.server !== 'all' && item.serverId !== backupFilters.server) return false;
+  if (backupFilters.guest !== 'all') {
+    const parts = backupFilters.guest.split('|');
+    if (item.serverId !== parts[0] || String(item.vmid) !== String(parts[2])) return false;
+  }
+  return true;
+}
+
+function backupSetEmpty(id, sourceCount, visibleCount, emptyKey) {
+  const el = $(id);
+  if (!el) return;
+  el.hidden = visibleCount > 0;
+  if (!el.hidden) el.textContent = sourceCount && backupFilterIsActive() ? t('backup.noFilterResults') : t(emptyKey);
+}
+
+function backupPopulateFilters(guests) {
+  const serverMap = new Map();
+  for (const s of (state.status && state.status.servers) || []) serverMap.set(s.id, s.name || s.id);
+  for (const item of [...backupData.backups, ...backupData.storages, ...backupData.jobs, ...backupData.snapshots]) {
+    if (item.serverId && !serverMap.has(item.serverId)) serverMap.set(item.serverId, item.serverName || item.serverId);
+  }
+
+  const storageMap = new Map();
+  for (const st of backupData.storages) {
+    if (st.serverId && st.storage) storageMap.set(st.serverId + '|' + st.storage, (st.storage || '—') + ' · ' + (st.serverName || st.serverId));
+  }
+  for (const b of backupData.backups) {
+    if (b.serverId && b.storage) storageMap.set(b.serverId + '|' + b.storage, (b.storage || '—') + ' · ' + (b.serverName || b.serverId));
+  }
+
+  const fill = (id, field, entries) => {
+    const el = $(id);
+    if (!el) return;
+    const current = backupFilters[field];
+    el.innerHTML = '<option value="all">' + esc(t('backup.filter.all')) + '</option>' + entries.map((entry) =>
+      '<option value="' + esc(entry[0]) + '">' + esc(entry[1]) + '</option>'
+    ).join('');
+    el.value = entries.some((entry) => entry[0] === current) ? current : 'all';
+    backupFilters[field] = el.value;
+  };
+
+  fill('backupServerFilter', 'server', [...serverMap.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]))));
+  fill('backupGuestFilter', 'guest', guests.map((g) => [backupGuestKey(g), g.name + ' · ' + backupTypeLabel(g.type) + ' ' + g.vmid + ' · ' + g.serverName])
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1]))));
+  fill('backupStorageFilter', 'storage', [...storageMap.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]))));
+  const reset = $('backupFilterReset');
+  if (reset) reset.disabled = !backupFilterIsActive();
+  const toolbar = $('backupToolbar');
+  if (toolbar) toolbar.setAttribute('aria-label', t('backup.filter.toolbar'));
+}
+
 function renderBackupErrors() {
   const box = $('backupErrors');
   const errors = backupData.errors || [];
@@ -3922,32 +4059,37 @@ function renderBackupErrors() {
   }
   box.hidden = false;
   box.innerHTML = errors.slice(0, 5).map((e) =>
-    '<div class="logs-error-item">⚠️ ' + (e.serverName ? esc(e.serverName) + ' — ' : '') + (e.node ? esc(e.node) + ' — ' : '') + (e.guest ? esc(e.guest) + ' — ' : '') + esc(e.error) + '</div>'
+    '<div class="logs-error-item"><span class="backup-error-marker" aria-hidden="true"></span><span>' + (e.serverName ? esc(e.serverName) + ' — ' : '') + (e.node ? esc(e.node) + ' — ' : '') + (e.guest ? esc(e.guest) + ' — ' : '') + esc(e.kind === 'tasks' ? t('backup.partialTasks') : e.error) + '</span></div>'
   ).join('');
   if (errors.length > 5) {
-    box.innerHTML += '<div class="logs-error-item">⚠️ ' + t('backup.moreErrors', { n: errors.length - 5 }) + '</div>';
+    box.innerHTML += '<div class="logs-error-item"><span class="backup-error-marker" aria-hidden="true"></span><span>' + t('backup.moreErrors', { n: errors.length - 5 }) + '</span></div>';
   }
 }
 
 function renderBackup() {
   if (!backupData.loaded) return;
-  const guests = backupGuestList();
-  const backups = backupData.backups;
-  const snapshots = backupData.snapshots;
-  const jobs = backupData.jobs;
-  const storages = backupData.storages;
+  const allGuests = backupGuestList();
+  backupPopulateFilters(allGuests);
+  const guests = allGuests.filter((g) => backupMatches(g, false));
+  const backups = backupData.backups.filter((b) => backupMatches(b, true));
+  const snapshots = backupData.snapshots.filter((s) => backupMatches(s, false));
+  const jobs = backupData.jobs.filter((j) => backupMatches(j, true));
+  const storages = backupData.storages.filter((s) => backupMatches(s, true));
 
-  /* card riepilogo */
+  /* KPI: usa solo dati effettivamente verificabili */
   let withBackup = 0;
   for (const g of guests) {
     const has = backups.some((b) => b.serverId === g.serverId && String(b.vmid) === String(g.vmid) && (!b.guestType || b.guestType === g.type));
     if (has) withBackup++;
   }
-  const failed24 = (backupData.taskEvents || []).filter((e) => e.type === 'vzdump' && e.endtime > 0 && e.status !== 'OK').length;
+  const taskEvents = (backupData.taskEvents || []).filter(backupTaskMatches);
+  const failed24 = taskEvents.filter((e) => e.type === 'vzdump' && e.endtime > 0 && e.status !== 'OK').length;
   let free = 0;
   for (const st of storages) free += st.avail || 0;
   $('backupCardGuests').textContent = withBackup + ' / ' + guests.length;
-  $('backupCardFailed').textContent = String(failed24);
+  const failedCard = $('backupCardFailed');
+  failedCard.classList.toggle('backup-kpi-value--unknown', !backupData.taskEventsAvailable);
+  failedCard.textContent = backupData.taskEventsAvailable ? String(failed24) : t('backup.notVerified');
   $('backupCardSnapshots').textContent = String(snapshots.length);
   $('backupCardFree').textContent = fmtBytes(free);
   $('backupUpdated').textContent = t('updated') + ' ' + new Date(backupData.fetchedAt).toLocaleTimeString(state.config.language || 'it');
@@ -3955,39 +4097,55 @@ function renderBackup() {
   renderBackupErrors();
 
   /* errore totale: nessun dato e almeno un errore -> solo stato ERROR */
-  const hasAny = backups.length || snapshots.length || jobs.length || storages.length;
+  const hasAny = allGuests.length || backups.length || snapshots.length || jobs.length || storages.length;
   if (!hasAny && (backupData.errors || []).length) {
     $('backupStatus').hidden = false;
-    $('backupStatus').textContent = '⚠️ ' + t('backup.loadError');
+    $('backupStatus').textContent = t('backup.loadError');
     $('backupContent').hidden = true;
+    $('backupContent').setAttribute('aria-busy', 'false');
     return;
   }
   $('backupStatus').hidden = true;
   $('backupContent').hidden = false;
+  $('backupContent').setAttribute('aria-busy', 'false');
 
-  /* sezione guest: Mai prima, poi i piu' vecchi, i recenti in fondo (nessuna policy) */
-  const guestRows = guests.map((g) => {
-    const mine = backups.filter((b) => b.serverId === g.serverId && String(b.vmid) === String(g.vmid) && (!b.guestType || b.guestType === g.type));
-    const last = mine.length ? mine.reduce((a, b2) => ((b2.ctime || 0) > (a.ctime || 0) ? b2 : a)) : null;
-    return { g, last };
-  }).sort((a, b) => (a.last ? (a.last.ctime || 0) : -1) - (b.last ? (b.last.ctime || 0) : -1));
-  $('backupGuestList').innerHTML = guestRows.map(({ g, last }) => {
-    const title = esc(g.name) + ' ' + backupBadge('backup-badge--type', backupTypeLabel(g.type) + ' ' + g.vmid) +
-      (last ? '' : ' ' + backupBadge('backup-badge--never', t('backup.never')));
-    const meta = '<span>' + t('backup.lastBackup') + ': ' + (last ? fmtRelTime(last.ctime) : '—') + '</span>' +
+  /* guest: per default solo eccezioni; lo stato covered resta la definizione
+     esistente (almeno un backup matching server/vmid/type). */
+  const guestStates = guests.map((g) => backupGuestCoverage(g, backups));
+  const exceptionStates = guestStates.filter((row) => row.status !== 'covered');
+  const coveredStates = guestStates.filter((row) => row.status === 'covered');
+  const shownGuestStates = (backupShowAllGuests ? guestStates : exceptionStates)
+    .slice().sort((a, b) => (a.last ? (a.last.ctime || 0) : -1) - (b.last ? (b.last.ctime || 0) : -1));
+  const allCovered = !backupShowAllGuests && exceptionStates.length === 0 && !backupFilterIsActive() && guestStates.length > 0;
+  const guestTitleKey = backupShowAllGuests ? 'backup.section.guestsAll' : 'backup.section.guests';
+  $('backupGuestTitle').dataset.i18n = guestTitleKey;
+  $('backupGuestTitle').textContent = t(guestTitleKey);
+  $('backupGuestCount').textContent = shownGuestStates.length ? String(shownGuestStates.length) : '';
+  $('backupGuestList').hidden = allCovered;
+  $('backupGuestCoverageEmpty').hidden = !allCovered;
+  $('backupGuestList').innerHTML = shownGuestStates.map(({ g, last, status }) => {
+    const title = '<strong>' + esc(g.name) + '</strong> ' + backupBadge('backup-badge--type', backupTypeLabel(g.type) + ' ' + g.vmid) +
+      (status === 'unknown' ? ' ' + backupBadge('backup-badge--orphan', t('backup.notVerified')) : (last ? '' : ' ' + backupBadge('backup-badge--never', t('backup.never'))));
+    const meta = '<span>' + t('backup.lastBackup') + ': ' + (status === 'unknown' ? t('backup.notVerified') : (last ? fmtRelTime(last.ctime) : '—')) + '</span>' +
       (last ? '<span>' + t('backup.size') + ': ' + fmtBytes(last.size) + '</span>' : '') +
       '<span>' + esc(g.serverName) + '</span>';
-    return '<div class="backup-row" role="listitem" data-bk-guest="' + esc(g.serverId) + '|' + esc(g.vmid) + '|' + esc(g.type) + '">' +
+    return '<div class="backup-row backup-guest-row" role="listitem" data-bk-guest="' + esc(g.serverId) + '|' + esc(g.vmid) + '|' + esc(g.type) + '">' +
       '<div class="backup-row-main"><div class="backup-row-title">' + title + '</div>' +
-      '<div class="backup-row-meta">' + meta + '</div></div>' +
+      '<div class="backup-row-meta">' + meta + '</div></div>' + backupGuestAction(g) +
       '</div>';
   }).join('');
-  $('backupGuestEmpty').hidden = guestRows.length > 0;
+  const guestSourceCount = backupShowAllGuests ? guests.length : exceptionStates.length;
+  backupSetEmpty('backupGuestEmpty', guestSourceCount || allGuests.length, allCovered ? 1 : shownGuestStates.length, 'backup.noGuests');
+  const guestToggle = $('btnBackupShowAllGuests');
+  guestToggle.hidden = backupShowAllGuests ? exceptionStates.length === 0 : coveredStates.length === 0;
+  const guestToggleKey = backupShowAllGuests ? 'backup.showExceptions' : 'backup.showAllGuests';
+  guestToggle.dataset.i18n = guestToggleKey;
+  if (!guestToggle.hidden) guestToggle.textContent = t(guestToggleKey);
 
   /* deep-link Health: evidenzia e porta al guest richiesto, senza filtri permanenti */
   if (backupFocusGuest) {
     const focusKey = backupFocusGuest.serverId + '|' + backupFocusGuest.vmid + '|' + (backupFocusGuest.type || '');
-    const row = $('backupGuestList').querySelector('[data-bk-guest="' + focusKey.replace(/"/g, '\"') + '"]');
+    const row = [...$('backupGuestList').querySelectorAll('[data-bk-guest]')].find((el) => el.dataset.bkGuest === focusKey);
     if (row) {
       row.classList.add('backup-row--focus');
       if (!backupFocusGuest.scrolled) {
@@ -4001,22 +4159,31 @@ function renderBackup() {
   const sorted = backups.slice().sort((a, b) => (b.ctime || 0) - (a.ctime || 0));
   const shown = backupShowAll ? sorted : sorted.slice(0, BACKUP_RECENT_LIMIT);
   $('backupRecentList').innerHTML = shown.map((b) => {
-    const g = backupGuestNameFor(b, guests);
-    const title = g
-      ? esc(g.name) + ' ' + backupBadge('backup-badge--type', backupTypeLabel(g.type) + ' ' + g.vmid)
-      : 'VMID ' + esc(b.vmid) + ' ' + backupBadge('backup-badge--type', backupTypeLabel(b.guestType)) + ' ' + backupBadge('backup-badge--orphan', t('backup.orphan'));
-    const meta = '<span>' + esc(b.serverName) + ' · ' + esc(b.storage) + '</span>' +
-      '<span>' + fmtLogDate(b.ctime) + ' (' + fmtRelTime(b.ctime) + ')</span>' +
-      '<span>' + t('backup.size') + ': ' + fmtBytes(b.size) + '</span>';
-    const badges = (b.protected ? ' ' + backupBadge('backup-badge--protected', '🔒 ' + t('backup.protected')) : '');
-    return '<div class="backup-row" role="listitem">' +
-      '<div class="backup-row-main">' +
-        '<div class="backup-row-title">' + title + badges + '</div>' +
-        (b.notes ? '<div class="backup-notes">' + t('backup.notes') + ': ' + esc(b.notes) + '</div>' : '') +
-        '<div class="backup-row-meta">' + meta + '</div>' +
-      '</div></div>';
+    const g = backupGuestNameFor(b, allGuests);
+    const guestName = g ? g.name : 'VMID ' + b.vmid;
+    const type = b.guestType || (g && g.type);
+    const status = g ? backupStatusMarker('ok', t('backup.available')) : backupStatusMarker('warning', t('backup.orphan'));
+    const protectedBadge = b.protected ? ' ' + backupBadge('backup-badge--protected', t('backup.protected')) : '';
+    const labels = {
+      guest: esc(t('backup.table.guest')), type: esc(t('backup.table.type')), server: esc(t('backup.table.server')),
+      storage: esc(t('backup.table.storage')), last: esc(t('backup.table.last')), age: esc(t('backup.table.age')),
+      size: esc(t('backup.table.size')), status: esc(t('backup.table.status')), actions: esc(t('backup.table.actions')),
+    };
+    return '<tr>' +
+      '<td data-label="' + labels.guest + '"><strong>' + esc(guestName) + '</strong>' + (b.notes ? '<small>' + esc(b.notes) + '</small>' : '') + '</td>' +
+      '<td data-label="' + labels.type + '">' + esc(backupTypeLabel(type)) + '</td>' +
+      '<td data-label="' + labels.server + '">' + esc(b.serverName || b.serverId || '—') + '</td>' +
+      '<td data-label="' + labels.storage + '">' + esc(b.storage || '—') + '</td>' +
+      '<td data-label="' + labels.last + '" class="backup-table-date">' + esc(fmtLogDate(b.ctime)) + '</td>' +
+      '<td data-label="' + labels.age + '" class="backup-table-age">' + esc(fmtRelTime(b.ctime)) + '</td>' +
+      '<td data-label="' + labels.size + '" class="backup-table-size">' + esc(fmtBytes(b.size)) + '</td>' +
+      '<td data-label="' + labels.status + '">' + status + protectedBadge + '</td>' +
+      '<td data-label="' + labels.actions + '">' + backupGuestAction(g) + '</td>' +
+      '</tr>';
   }).join('');
-  $('backupRecentEmpty').hidden = sorted.length > 0;
+  $('backupRecentTable').hidden = shown.length === 0;
+  $('backupRecentCount').textContent = sorted.length ? String(sorted.length) : '';
+  backupSetEmpty('backupRecentEmpty', backupData.backups.length, sorted.length, 'backup.noBackups');
   $('btnBackupShowAll').hidden = sorted.length <= BACKUP_RECENT_LIMIT;
   if (!$('btnBackupShowAll').hidden) {
     $('btnBackupShowAll').textContent = t(backupShowAll ? 'backup.showLess' : 'backup.showAll');
@@ -4025,17 +4192,19 @@ function renderBackup() {
   /* snapshot reali (current gia' filtrato dal backend) */
   const snapSorted = snapshots.slice().sort((a, b) => (b.snaptime || 0) - (a.snaptime || 0));
   $('backupSnapshotList').innerHTML = snapSorted.map((s) => {
-    const g = guests.find((x) => x.serverId === s.serverId && x.node === s.node && x.type === s.type && String(x.vmid) === String(s.vmid));
-    const title = esc(s.name) + (g ? ' — ' + esc(g.name) + ' ' + backupBadge('backup-badge--type', backupTypeLabel(s.type) + ' ' + s.vmid) : '');
+    const g = allGuests.find((x) => x.serverId === s.serverId && x.node === s.node && x.type === s.type && String(x.vmid) === String(s.vmid));
+    const title = '<strong>' + esc(s.name) + '</strong>' + (g ? ' — ' + esc(g.name) + ' ' + backupBadge('backup-badge--type', backupTypeLabel(s.type) + ' ' + s.vmid) : '');
     const meta = '<span>' + esc(s.serverName) + (s.node ? ' · ' + esc(s.node) : '') + '</span>' +
       (s.snaptime ? '<span>' + fmtLogDate(s.snaptime) + ' (' + fmtRelTime(s.snaptime) + ')</span>' : '') +
+      (s.snapstate ? '<span>' + esc(s.snapstate) + '</span>' : '') +
       (s.type === 'qemu' && s.vmstate === true ? '<span>' + t('snapshot.ramState') + ': ✓</span>' : '');
     return '<div class="backup-row" role="listitem"><div class="backup-row-main">' +
       '<div class="backup-row-title">' + title + '</div>' +
       (s.description ? '<div class="backup-notes">' + t('snapshot.description') + ': ' + esc(String(s.description).trim()) + '</div>' : '') +
-      '<div class="backup-row-meta">' + meta + '</div></div></div>';
+      '<div class="backup-row-meta">' + meta + '</div></div>' + backupGuestAction(g) + '</div>';
   }).join('');
-  $('backupSnapshotEmpty').hidden = snapSorted.length > 0;
+  $('backupSnapshotCount').textContent = snapSorted.length ? String(snapSorted.length) : '';
+  backupSetEmpty('backupSnapshotEmpty', backupData.snapshots.length, snapSorted.length, 'backup.noSnapshots');
 
   /* job schedulati */
   const pruneText = (p) => {
@@ -4046,7 +4215,8 @@ function renderBackup() {
     const selection = j.all ? t('backup.allGuests') : (j.vmid || '—');
     const title = esc(j.id || '—') + ' ' + (j.enabled ? backupBadge('backup-badge--enabled', t('job.enabled')) : backupBadge('backup-badge--disabled', t('job.disabled')));
     const meta = '<span>' + t('job.schedule') + ': ' + esc(j.schedule || '—') + '</span>' +
-      '<span>' + esc(j.storage || '—') + '</span>' +
+      '<span>' + t('backup.jobs.server') + ': ' + esc(j.serverName || j.serverId || '—') + '</span>' +
+      '<span>' + t('backup.storage') + ': ' + esc(j.storage || '—') + '</span>' +
       '<span>' + t('job.mode') + ': ' + esc(j.mode || '—') + '</span>' +
       '<span>' + t('job.compress') + ': ' + esc(j.compress || '—') + '</span>' +
       '<span>' + t('job.retention') + ': ' + pruneText(j.pruneBackups) + '</span>' +
@@ -4054,10 +4224,10 @@ function renderBackup() {
     return '<div class="backup-row" role="listitem"><div class="backup-row-main">' +
       '<div class="backup-row-title">' + title + '</div>' +
       '<div class="backup-row-meta">' + meta + '</div>' +
-      '<div class="backup-notes">' + t('backup.selection') + ': ' + esc(selection) + '</div>' +
+      '<div class="backup-notes">' + t('backup.jobs.guests') + ': ' + esc(selection) + '</div>' +
       '</div></div>';
   }).join('');
-  $('backupJobEmpty').hidden = jobs.length > 0;
+  backupSetEmpty('backupJobEmpty', backupData.jobs.length, jobs.length, 'backup.noJobs');
 
   /* storage compatibili */
   $('backupStorageList').innerHTML = storages.map((st) => {
@@ -4065,23 +4235,34 @@ function renderBackup() {
     const used = st.used || 0;
     const pct = total ? Math.max(0, Math.min(100, (used / total) * 100)) : 0;
     const fillCls = pct >= 90 ? ' crit' : pct >= 80 ? ' warn' : '';
-    const title = esc(st.storage) + ' ' + backupBadge('backup-badge--type', esc(st.type || '—')) + ' ' +
+    const title = '<strong>' + esc(st.storage) + '</strong> ' + backupBadge('backup-badge--type', st.type || '—') + ' ' +
       (st.active ? backupBadge('backup-badge--enabled', t('online')) : backupBadge('backup-badge--disabled', t('offline')));
-    const meta = '<span>' + esc(st.serverName) + (st.node ? ' · ' + esc(st.node) : '') + '</span>' +
-      '<span>' + t('backup.size') + ': ' + fmtBytes(used) + ' / ' + fmtBytes(total) + '</span>' +
-      '<span>' + t('backup.free') + ': ' + fmtBytes(st.avail || 0) + '</span>';
+    const meta = '<span><b>' + t('backup.table.server') + '</b> ' + esc(st.serverName) + (st.node ? ' · ' + esc(st.node) : '') + '</span>' +
+      '<span><b>' + t('backup.storage.capacity') + '</b> ' + fmtBytes(total) + '</span>' +
+      '<span><b>' + t('backup.storage.used') + '</b> ' + fmtBytes(used) + '</span>' +
+      '<span><b>' + t('backup.free') + '</b> ' + fmtBytes(st.avail || 0) + '</span>';
     return '<div class="backup-row" role="listitem"><div class="backup-row-main">' +
       '<div class="backup-row-title">' + title + '</div>' +
       '<div class="backup-row-meta">' + meta + '</div></div>' +
-      '<div class="backup-bar"><div class="backup-bar-fill' + fillCls + '" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+      '<div class="backup-storage-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(pct) + '" aria-label="' + esc(t('backup.storage.status')) + '">' +
+        '<span class="backup-bar-fill' + fillCls + '" style="width:' + pct.toFixed(1) + '%"></span></div>' +
       '<span class="backup-bar-pct">' + Math.round(pct) + '%</span>' +
       '</div>';
   }).join('');
-  $('backupStorageEmpty').hidden = storages.length > 0;
+  backupSetEmpty('backupStorageEmpty', backupData.storages.length, storages.length, 'backup.noStorage');
 }
 
 $('btnBackupRefresh').onclick = () => loadBackupView(true);
 $('btnBackupShowAll').onclick = () => { backupShowAll = !backupShowAll; renderBackup(); };
+$('btnBackupShowAllGuests').onclick = () => { backupShowAllGuests = !backupShowAllGuests; renderBackup(); };
+$('backupServerFilter').onchange = (e) => { backupFilters.server = e.target.value; renderBackup(); };
+$('backupGuestFilter').onchange = (e) => { backupFilters.guest = e.target.value; renderBackup(); };
+$('backupStorageFilter').onchange = (e) => { backupFilters.storage = e.target.value; renderBackup(); };
+$('backupFilterReset').onclick = () => {
+  backupFilters = { server: 'all', guest: 'all', storage: 'all' };
+  backupShowAll = false;
+  renderBackup();
+};
 
 /* ---------- Backup & Snapshot Manager (FASE 4: Guest Detail + create + tracking) ---------- */
 

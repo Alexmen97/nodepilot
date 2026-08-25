@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="NodePilot">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="style.css?v=32">
+  <link rel="stylesheet" href="style.css?v=35">
   <script>
     /* applica il tema prima del render per evitare il flash del tema sbagliato */
     (function () {
@@ -563,69 +563,119 @@
     </section>
 
     <section id="backupSection" class="backup-section" hidden>
-      <div class="section-head">
-        <h2 data-i18n="nav.backup">💾 Backup & Snapshot</h2>
+      <div class="section-head backup-section-head">
+        <h2 class="backup-section-label" data-i18n="backup.subtitle">Protezione e storico dei guest</h2>
         <div class="section-actions">
           <span class="last-update" id="backupUpdated">—</span>
-          <button type="button" id="btnBackupRefresh" class="ghost-btn"><span data-i18n="backup.refresh">Aggiorna</span></button>
+          <button type="button" id="btnBackupRefresh" class="ghost-btn backup-refresh-btn">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0 1 4"></path><path d="M20 4v7h-7"></path></svg>
+            <span data-i18n="backup.refresh">Aggiorna</span>
+          </button>
         </div>
       </div>
 
       <div id="backupStatus" class="backup-status" role="status" aria-live="polite" hidden></div>
-      <div id="backupErrors" class="logs-errors" hidden></div>
+      <div id="backupErrors" class="logs-errors" role="alert" aria-live="assertive" hidden></div>
 
-      <div id="backupLoading" class="backup-loading" hidden>
+      <div id="backupToolbar" class="backup-toolbar" role="group" aria-label="Backup filters" data-i18n-aria-label="backup.filter.toolbar">
+        <div class="backup-filter-grid">
+          <label class="backup-filter-field">
+            <span data-i18n="backup.filter.server">Server</span>
+            <select id="backupServerFilter" class="backup-filter-select"></select>
+          </label>
+          <label class="backup-filter-field">
+            <span data-i18n="backup.filter.guest">Guest</span>
+            <select id="backupGuestFilter" class="backup-filter-select"></select>
+          </label>
+          <label class="backup-filter-field">
+            <span data-i18n="backup.filter.storage">Storage</span>
+            <select id="backupStorageFilter" class="backup-filter-select"></select>
+          </label>
+        </div>
+        <button type="button" id="backupFilterReset" class="ghost-btn backup-filter-reset" disabled data-i18n="backup.filter.reset">Azzera filtri</button>
+      </div>
+
+      <div id="backupLoading" class="backup-loading" role="status" aria-live="polite" hidden>
         <span class="spinner-ring" aria-hidden="true"></span>
         <span data-i18n="backup.loading">Caricamento…</span>
       </div>
 
-      <div id="backupContent" hidden>
-        <div class="health-cards">
-          <div class="health-card glass">
+      <div id="backupContent" aria-busy="false" hidden>
+        <div class="health-cards backup-kpi-strip">
+          <div class="health-card backup-kpi">
             <span class="health-card-value" id="backupCardGuests">—</span>
             <span class="health-card-label" data-i18n="backup.card.guests">Guest con backup</span>
           </div>
-          <div class="health-card glass">
+          <div class="health-card backup-kpi">
             <span class="health-card-value" id="backupCardFailed">—</span>
             <span class="health-card-label" data-i18n="backup.card.failed24h">Backup falliti 24h</span>
           </div>
-          <div class="health-card glass">
+          <div class="health-card backup-kpi">
             <span class="health-card-value" id="backupCardSnapshots">—</span>
             <span class="health-card-label" data-i18n="backup.card.snapshots">Snapshot</span>
           </div>
-          <div class="health-card glass">
+          <div class="health-card backup-kpi">
             <span class="health-card-value" id="backupCardFree">—</span>
             <span class="health-card-label" data-i18n="backup.card.freeSpace">Spazio backup libero</span>
           </div>
         </div>
 
         <div class="backup-subs">
-          <div class="backup-sub glass" id="backupSubGuests">
-            <h3 class="health-sub-title" data-i18n="backup.section.guests">Guest / stato backup</h3>
-            <div class="backup-list" id="backupGuestList" role="list"></div>
-            <div class="backup-empty" id="backupGuestEmpty" hidden data-i18n="backup.noGuests">Nessun guest</div>
-          </div>
-
-          <div class="backup-sub glass" id="backupSubRecent">
-            <h3 class="health-sub-title" data-i18n="backup.section.recent">Backup recenti</h3>
-            <div class="backup-list" id="backupRecentList" role="list"></div>
+          <div class="backup-sub backup-panel" id="backupSubRecent">
+            <div class="backup-panel-head">
+              <h3 class="health-sub-title" data-i18n="backup.section.recent">Backup recenti</h3>
+              <span class="backup-panel-meta" id="backupRecentCount"></span>
+            </div>
+            <div class="backup-table-wrap" id="backupRecentTableWrap">
+              <table class="backup-data-table" id="backupRecentTable">
+                <caption class="sr-only" data-i18n="backup.table.caption">Backup disponibili</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" data-i18n="backup.table.guest">Guest</th>
+                    <th scope="col" data-i18n="backup.table.type">Tipo</th>
+                    <th scope="col" data-i18n="backup.table.server">Server</th>
+                    <th scope="col" data-i18n="backup.table.storage">Storage</th>
+                    <th scope="col" data-i18n="backup.table.last">Ultimo backup</th>
+                    <th scope="col" data-i18n="backup.table.age">Età</th>
+                    <th scope="col" data-i18n="backup.table.size">Dimensione</th>
+                    <th scope="col" data-i18n="backup.table.status">Stato</th>
+                    <th scope="col" data-i18n="backup.table.actions">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody id="backupRecentList"></tbody>
+              </table>
+            </div>
             <button type="button" class="ghost-btn backup-showall-btn" id="btnBackupShowAll" hidden data-i18n="backup.showAll">Mostra tutti</button>
             <div class="backup-empty" id="backupRecentEmpty" hidden data-i18n="backup.noBackups">Nessun backup</div>
           </div>
 
-          <div class="backup-sub glass" id="backupSubSnapshots">
-            <h3 class="health-sub-title" data-i18n="backup.section.snapshots">Snapshot</h3>
+          <div class="backup-sub backup-panel" id="backupSubGuests">
+            <div class="backup-panel-head">
+              <h3 class="health-sub-title" id="backupGuestTitle" data-i18n="backup.section.guests">Guest senza backup</h3>
+              <span class="backup-panel-meta" id="backupGuestCount"></span>
+            </div>
+            <div class="backup-list" id="backupGuestList" role="list"></div>
+            <div class="backup-empty" id="backupGuestEmpty" hidden data-i18n="backup.noGuests">Nessun guest</div>
+            <div class="backup-empty backup-coverage-empty" id="backupGuestCoverageEmpty" hidden data-i18n="backup.allGuestsCovered">Tutti i guest risultano coperti da almeno un backup</div>
+            <button type="button" class="ghost-btn backup-showall-guests-btn" id="btnBackupShowAllGuests" hidden data-i18n="backup.showAllGuests">Mostra tutti i guest</button>
+          </div>
+
+          <div class="backup-sub backup-panel" id="backupSubSnapshots">
+            <div class="backup-panel-head">
+              <h3 class="health-sub-title" data-i18n="backup.section.snapshots">Snapshot</h3>
+              <span class="backup-panel-meta" id="backupSnapshotCount"></span>
+            </div>
             <div class="backup-list" id="backupSnapshotList" role="list"></div>
             <div class="backup-empty" id="backupSnapshotEmpty" hidden data-i18n="backup.noSnapshots">Nessuno snapshot</div>
           </div>
 
-          <div class="backup-sub glass" id="backupSubJobs">
+          <div class="backup-sub backup-panel" id="backupSubJobs">
             <h3 class="health-sub-title" data-i18n="backup.section.jobs">Job schedulati</h3>
             <div class="backup-list" id="backupJobList" role="list"></div>
             <div class="backup-empty" id="backupJobEmpty" hidden data-i18n="backup.noJobs">Nessun job configurato</div>
           </div>
 
-          <div class="backup-sub glass" id="backupSubStorage">
+          <div class="backup-sub backup-panel" id="backupSubStorage">
             <h3 class="health-sub-title" data-i18n="backup.section.storage">Storage backup</h3>
             <div class="backup-list" id="backupStorageList" role="list"></div>
             <div class="backup-empty" id="backupStorageEmpty" hidden data-i18n="backup.noStorage">Nessuno storage compatibile</div>
@@ -1221,11 +1271,11 @@
   </div>
 
   <link rel="stylesheet" href="vendor/xterm.css">
-  <script src="i18n.js?v=27"></script>
+  <script src="i18n.js?v=29"></script>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/xterm-addon-fit.js"></script>
   <script src="health-core.js?v=1"></script>
-  <script src="app.js?v=42"></script>
+  <script src="app.js?v=45"></script>
   <script src="vnc-console.js?v=3"></script>
 </body>
 </html>

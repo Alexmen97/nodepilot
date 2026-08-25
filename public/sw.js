@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'nodepilot-v24';
+const CACHE = 'nodepilot-v26';
 const STATIC = [
   '/',
   '/index.html',
