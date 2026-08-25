@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="NodePilot">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="style.css?v=29">
+  <link rel="stylesheet" href="style.css?v=32">
   <script>
     /* applica il tema prima del render per evitare il flash del tema sbagliato */
     (function () {
@@ -407,51 +407,81 @@
       </div>
     </section>
 
-    <section id="healthSection" class="health-section" hidden>
-      <div class="section-head">
-        <h2 data-i18n="nav.health">🛡️ Monitoraggio</h2>
+    <section id="healthSection" class="health-section" aria-labelledby="healthTitle" aria-busy="false" hidden>
+      <div class="section-head health-section-head">
+        <div class="health-heading-copy">
+          <h2 id="healthTitle" data-i18n="nav.health.text">Monitoraggio</h2>
+          <p class="health-section-subtitle" data-i18n="health.subtitle">Stato e salute dell'infrastruttura</p>
+        </div>
         <div class="section-actions">
-          <span class="last-update" id="healthUpdated">—</span>
+          <span class="last-update" id="healthUpdated" aria-live="polite">—</span>
         </div>
       </div>
 
-      <div class="health-banner glass" id="healthBanner" role="status" aria-live="polite">
-        <div class="health-banner-icon" id="healthBannerIcon">✓</div>
+      <div class="health-status-strip" id="healthBanner" role="status" aria-live="polite">
+        <div class="health-banner-icon" id="healthBannerIcon" aria-hidden="true"></div>
         <div class="health-banner-text">
           <div class="health-banner-title" id="healthBannerTitle">—</div>
           <div class="health-banner-sub" id="healthBannerSub">—</div>
         </div>
       </div>
 
-      <div class="health-cards" id="healthCards">
-        <div class="health-card glass" data-health-card="critical">
-          <span class="health-card-value" id="healthCardCritical">0</span>
-          <span class="health-card-label" data-i18n="health.card.critical">Critici</span>
+      <div class="health-summary" id="healthSummary" role="list" aria-label="Riepilogo Health">
+        <div class="health-summary-item health-summary-item--critical" role="listitem">
+          <button type="button" class="health-summary-button" data-health-summary-severity="critical">
+            <span class="health-card-value" id="healthCardCritical">0</span>
+            <span class="health-card-label" data-i18n="health.card.critical">Critici</span>
+          </button>
         </div>
-        <div class="health-card glass" data-health-card="warning">
-          <span class="health-card-value" id="healthCardWarning">0</span>
-          <span class="health-card-label" data-i18n="health.card.warning">Avvisi</span>
+        <div class="health-summary-item health-summary-item--warning" role="listitem">
+          <button type="button" class="health-summary-button" data-health-summary-severity="warning">
+            <span class="health-card-value" id="healthCardWarning">0</span>
+            <span class="health-card-label" data-i18n="health.card.warning">Avvisi</span>
+          </button>
         </div>
-        <div class="health-card glass" data-health-card="server">
-          <span class="health-card-value" id="healthCardServer">0 / 0</span>
-          <span class="health-card-label" data-i18n="health.card.server">Server</span>
+        <div class="health-summary-item health-summary-item--info" role="listitem">
+          <button type="button" class="health-summary-button" data-health-summary-severity="info">
+            <span class="health-card-value" id="healthCardInfo">0</span>
+            <span class="health-card-label" data-i18n="health.summary.info">Info</span>
+          </button>
         </div>
-        <div class="health-card glass" data-health-card="guest">
-          <span class="health-card-value" id="healthCardGuest">0 / 0</span>
-          <span class="health-card-label" data-i18n="health.card.guest">Guest</span>
+        <div class="health-summary-item health-summary-item--neutral" id="healthSummaryNotChecked" role="listitem">
+          <span class="health-card-value" id="healthCardNotChecked">0</span>
+          <span class="health-card-label" data-i18n="health.summary.notChecked">Non controllati</span>
         </div>
       </div>
+      <div class="health-summary-note" id="healthPartialSummary" hidden role="status" aria-live="polite"></div>
 
-      <div class="health-filters glass" id="healthFilters" hidden>
-        <div class="health-filter-group" id="healthSeverityFilter" role="group" aria-label="Filtro severità">
-          <button type="button" class="health-filter-btn active" data-sev="all" aria-pressed="true" data-i18n="health.filter.all">Tutti</button>
-          <button type="button" class="health-filter-btn" data-sev="critical" aria-pressed="false" data-i18n="health.filter.critical">Critici</button>
-          <button type="button" class="health-filter-btn" data-sev="warning" aria-pressed="false" data-i18n="health.filter.warning">Avvisi</button>
-          <button type="button" class="health-filter-btn" data-sev="info" aria-pressed="false" data-i18n="health.filter.info">Info</button>
+      <div class="health-filters" id="healthFilters" role="toolbar" aria-label="Filtri Health" hidden>
+        <div class="health-filter-field">
+          <span class="health-filter-label" data-i18n="health.filter.severityLabel">Severità</span>
+          <div class="health-filter-group" id="healthSeverityFilter" role="group" aria-label="Filtro severità">
+            <button type="button" class="health-filter-btn active" data-sev="all" aria-pressed="true" data-i18n="health.filter.all">Tutti</button>
+            <button type="button" class="health-filter-btn" data-sev="critical" aria-pressed="false" data-i18n="health.filter.critical">Critici</button>
+            <button type="button" class="health-filter-btn" data-sev="warning" aria-pressed="false" data-i18n="health.filter.warning">Avvisi</button>
+            <button type="button" class="health-filter-btn" data-sev="info" aria-pressed="false" data-i18n="health.filter.info">Info</button>
+          </div>
         </div>
-        <select id="healthServerFilter" class="select-input health-filter-select" aria-label="Filtro server">
-          <option value="all" data-i18n="health.filter.serverAll">Tutti i server</option>
-        </select>
+        <label class="health-filter-field" for="healthServerFilter">
+          <span class="health-filter-label" data-i18n="health.filter.serverLabel">Server</span>
+          <select id="healthServerFilter" class="select-input health-filter-select">
+            <option value="all" data-i18n="health.filter.serverAll">Tutti i server</option>
+          </select>
+        </label>
+        <label class="health-filter-field" for="healthCategoryFilter">
+          <span class="health-filter-label" data-i18n="health.filter.categoryLabel">Categoria</span>
+          <select id="healthCategoryFilter" class="select-input health-filter-select">
+            <option value="all" data-i18n="health.filter.categoryAll">Tutte</option>
+          </select>
+        </label>
+        <button type="button" id="healthFilterReset" class="ghost-btn health-filter-reset" data-i18n="health.filter.reset">Azzera filtri</button>
+      </div>
+
+      <div class="health-infrastructure-summary" id="healthInfrastructureSummary" role="region" aria-labelledby="healthInfrastructureSummaryTitle">
+        <div class="health-summary-section-head">
+          <h3 id="healthInfrastructureSummaryTitle" data-i18n="health.section.infraSummary">Infrastruttura</h3>
+        </div>
+        <div class="health-infrastructure-summary-grid" id="healthInfrastructureSummaryGrid" role="list"></div>
       </div>
 
       <details class="health-sub glass" id="healthAttentionSection" open>
@@ -472,7 +502,7 @@
         <div class="health-alert-list" id="healthInfoList" role="list"></div>
       </details>
 
-      <div class="health-task-note" id="healthTaskNote" hidden data-i18n="health.tasksUnavailable">Task non disponibili</div>
+      <div class="health-task-note" id="healthTaskNote" hidden role="status" aria-live="polite" data-i18n="health.tasksUnavailable">Task non disponibili</div>
 
       <details class="health-sub glass" id="healthInfraSection" open>
         <summary class="health-sub-summary">
@@ -526,8 +556,8 @@
         <div id="healthClusterList" class="health-infra-list"></div>
       </details>
 
-      <div class="health-empty" id="healthEmpty" hidden>
-        <span class="health-empty-icon">✓</span>
+      <div class="health-empty" id="healthEmpty" hidden role="status">
+        <span class="health-empty-icon" aria-hidden="true"></span>
         <span data-i18n="health.empty">Nessun problema rilevato</span>
       </div>
     </section>
@@ -1191,11 +1221,11 @@
   </div>
 
   <link rel="stylesheet" href="vendor/xterm.css">
-  <script src="i18n.js?v=25"></script>
+  <script src="i18n.js?v=27"></script>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/xterm-addon-fit.js"></script>
   <script src="health-core.js?v=1"></script>
-  <script src="app.js?v=38"></script>
+  <script src="app.js?v=42"></script>
   <script src="vnc-console.js?v=3"></script>
 </body>
 </html>

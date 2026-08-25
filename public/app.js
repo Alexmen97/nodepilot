@@ -256,8 +256,11 @@ function stopFrontendWork() {
   smartQueue.length = 0;
   smartBusy = false;
   healthDiskOpen.clear();
+  healthDiskRawOpen.clear();
+  healthSmartFocusKey = null;
   healthFilters.severity = 'all';
   healthFilters.server = 'all';
+  healthFilters.category = 'all';
   healthSectionsInit = false;
   activeTask = null;
   logsData = [];
@@ -285,7 +288,7 @@ function clearDashboardDom() {
     const el = $(id);
     if (el) el.textContent = (id === 'statCpuVal' || id === 'statRamVal') ? '0%' : '0';
   });
-  ['healthCardCritical', 'healthCardWarning', 'healthCardServer', 'healthCardGuest',
+  ['healthCardCritical', 'healthCardWarning', 'healthCardInfo', 'healthCardNotChecked', 'healthCardServer', 'healthCardGuest',
     'backupCardGuests', 'backupCardFailed', 'backupCardSnapshots', 'backupCardFree',
     'healthBannerTitle', 'healthBannerSub', 'lastUpdate', 'backupUpdated', 'logsUpdated', 'logsPageInfo',
     'guestDetailTitle', 'guestDetailSubtitle', 'connText', 'subtitle'
@@ -546,6 +549,9 @@ function applyLanguage() {
   document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   });
+  $('healthSummary').setAttribute('aria-label', t('health.summary.label'));
+  $('healthFilters').setAttribute('aria-label', t('health.filter.toolbar'));
+  $('healthSeverityFilter').setAttribute('aria-label', t('health.filter.severityGroup'));
   syncAuthPasswordToggle();
   setAuthSubmitLabel(authLoginBusy ? 'auth.loading' : 'auth.login');
   /* aggiorna i testi statici */
@@ -679,6 +685,7 @@ function switchView(view) {
   cancelEnter($('backupSection'));
   document.querySelectorAll('#logsFilters, #logsTableWrap, .logs-pagination').forEach(cancelEnter);
   syncPrimaryNavView(view);
+  $('statsRow').hidden = view === 'health';
   $('serversSection').hidden = view !== 'dashboard';
   $('logsSection').hidden = view !== 'logs';
   $('healthSection').hidden = view !== 'health';
@@ -5264,12 +5271,19 @@ function evaluateHealth(status, guestModes, taskAlerts, extras, settings) {
 /* ---------- Health UI (FASE 3): rendering della vista Monitoraggio ---------- */
 
 const HEALTH_BANNER = {
-  healthy: { key: 'health.banner.healthy', icon: '✓' },
-  warning: { key: 'health.banner.warning', icon: '⚠' },
-  critical: { key: 'health.banner.critical', icon: '✕' }
+  healthy: { key: 'health.banner.healthy', icon: 'healthy' },
+  warning: { key: 'health.banner.warning', icon: 'warning' },
+  critical: { key: 'health.banner.critical', icon: 'critical' },
+  partial: { key: 'health.banner.partial', icon: 'warning' }
 };
 
-const HEALTH_SEV_ICON = { critical: '✕', warning: '⚠', info: 'ℹ' };
+function healthSvgIcon(kind) {
+  const common = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+  if (kind === 'critical') return '<svg ' + common + '><circle cx="12" cy="12" r="8.5"></circle><path d="m9 9 6 6m0-6-6 6"></path></svg>';
+  if (kind === 'warning') return '<svg ' + common + '><path d="m12 4 8 15H4L12 4Z"></path><path d="M12 9v4m0 3h.01"></path></svg>';
+  if (kind === 'info') return '<svg ' + common + '><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5m0-8h.01"></path></svg>';
+  return '<svg ' + common + '><circle cx="12" cy="12" r="8.5"></circle><path d="m8.5 12.5 2.2 2.2 4.8-5"></path></svg>';
+}
 
 /* tempo relativo (si aggiorna al normale refresh, nessun timer dedicato) */
 function healthRelTime(ts) {
@@ -5344,8 +5358,8 @@ function healthAlertHtml(a) {
         '<div class="health-why-grid">' + rows.join('') + '</div></details>';
     }
   }
-  return '<div class="health-alert health-alert--' + a.severity + '" role="listitem" data-alert-id="' + esc(a.id) + '">' +
-    '<div class="health-alert-icon">' + HEALTH_SEV_ICON[a.severity] + '</div>' +
+  return '<article class="health-alert health-alert--' + a.severity + '" role="listitem" data-alert-id="' + esc(a.id) + '">' +
+    '<div class="health-alert-icon" aria-hidden="true">' + healthSvgIcon(a.severity) + '</div>' +
     '<div class="health-alert-body">' +
       '<div class="health-alert-top">' +
         '<span class="health-sev health-sev--' + a.severity + '">' + t('health.severity.' + a.severity) + '</span>' +
@@ -5357,7 +5371,7 @@ function healthAlertHtml(a) {
       why +
     '</div>' +
     (action ? '<div class="health-alert-actions">' + action + '</div>' : '') +
-  '</div>';
+  '</article>';
 }
 
 function healthInfraHtml(servers) {
@@ -5392,17 +5406,15 @@ function healthInfraHtml(servers) {
 
 /* ---------- Health UI V2: filtri, sezioni e dettaglio ---------- */
 
-const healthFilters = { severity: 'all', server: 'all' };
+const HEALTH_CATEGORIES = ['server', 'node', 'guest', 'storage', 'zfs', 'cluster', 'ha', 'backup', 'disk', 'task'];
+const healthFilters = { severity: 'all', server: 'all', category: 'all' };
 let healthSectionsInit = false;
 
 function healthFilterOk(a) {
   if (healthFilters.severity !== 'all' && a.severity !== healthFilters.severity) return false;
   if (healthFilters.server !== 'all' && a.serverId !== healthFilters.server) return false;
+  if (healthFilters.category !== 'all' && a.category !== healthFilters.category) return false;
   return true;
-}
-
-function healthServerOk(serverId) {
-  return healthFilters.server === 'all' || serverId === healthFilters.server;
 }
 
 function populateHealthServerFilter() {
@@ -5414,119 +5426,217 @@ function populateHealthServerFilter() {
   sel.value = healthFilters.server;
 }
 
+function populateHealthCategoryFilter() {
+  const sel = $('healthCategoryFilter');
+  if (!sel) return;
+  sel.innerHTML = '<option value="all">' + t('health.filter.categoryAll') + '</option>' +
+    HEALTH_CATEGORIES.map((category) => '<option value="' + category + '">' + esc(t('health.category.' + category)) + '</option>').join('');
+  if (!HEALTH_CATEGORIES.includes(healthFilters.category)) healthFilters.category = 'all';
+  sel.value = healthFilters.category;
+}
+
 function healthPartialNote(errors) {
   if (!errors || !errors.length) return '';
-  return '<div class="health-partial-note">⚠ ' + t('health.partialErrors') + '</div>';
+  return '<div class="health-partial-note" role="status"><span class="health-inline-icon" aria-hidden="true">' + healthSvgIcon('warning') + '</span><span>' + t('health.partialErrors') + '</span></div>';
+}
+
+function healthMeter(ratio) {
+  if (ratio === null || ratio === undefined || !Number.isFinite(Number(ratio))) return '<span class="health-meter-empty">—</span>';
+  const pct = Math.max(0, Math.min(100, Math.round(Number(ratio) * 100)));
+  return '<span class="health-meter" aria-hidden="true"><span style="width:' + pct + '%"></span></span><span class="health-meter-value">' + pct + '%</span>';
+}
+
+function healthTable(headers, rows, className) {
+  return '<div class="health-table-wrap"><table class="health-data-table ' + (className || '') + '"><thead><tr>' +
+    headers.map((h) => '<th scope="col">' + esc(h) + '</th>').join('') +
+    '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+}
+
+function healthCell(label, value, className) {
+  return '<td data-label="' + esc(label) + '"' + (className ? ' class="' + className + '"' : '') + '>' + value + '</td>';
+}
+
+function healthStorageState(st, ratio) {
+  if (st.active === false) return { cls: 'bad', label: t('health.offline') };
+  if (st.enabled === false) return { cls: 'dim', label: t('health.storageDisabled.short') };
+  const set = healthSettings().storage;
+  const severity = ratio === null ? null : healthThresholdSeverity(ratio, { warning: set.warning / 100, critical: set.critical / 100 });
+  if (severity) return { cls: severity === 'critical' ? 'bad' : 'warn', label: t('health.severity.' + severity) };
+  return { cls: 'ok', label: t('health.online') };
 }
 
 function healthStorageHtml(storages, errors) {
-  return storages.map((st) => {
-    const badges = [];
-    if (st.shared) badges.push('<span class="health-badge">' + t('health.shared') + '</span>');
-    if (st.enabled === false) badges.push('<span class="health-badge health-badge--info">' + t('health.storageDisabled.short') + '</span>');
-    return '<div class="health-row">' +
-      '<div class="health-row-head">' +
-        '<span class="health-row-name">' + esc(st.storage) + '</span>' +
-        badges.join('') +
-        '<span class="health-row-state ' + (st.active === false ? 'bad' : 'ok') + '">' + (st.active === false ? t('health.offline') : t('health.online')) + '</span>' +
-      '</div>' +
-      '<div class="health-row-meta">' + esc(st.type || '') + (st.nodes && st.nodes.length ? ' · ' + st.nodes.map(esc).join(', ') : '') + '</div>' +
-      healthBarRow(t('health.infra.usage'), st.ratio) +
-    '</div>';
-  }).join('') + healthPartialNote(errors);
+  const headers = [
+    t('health.table.storage'), t('health.table.server'), t('health.table.node'),
+    t('health.table.type'), t('health.table.usage'), t('health.table.capacity'), t('health.table.status')
+  ];
+  const rows = storages.map((st) => {
+    const ratio = typeof st.ratio === 'number' ? st.ratio : null;
+    const status = healthStorageState(st, ratio);
+    const node = st.nodes && st.nodes.length ? st.nodes.join(', ') : (st.node || '—');
+    const type = st.type || st.content || '—';
+    const capacity = st.total > 0 ? (fmtBytes(st.used) + ' / ' + fmtBytes(st.total) + (st.avail > 0 ? '<small>' + esc(fmtBytes(st.avail)) + ' ' + t('health.storage.available') + '</small>' : '')) : '—';
+    return '<tr>' +
+      healthCell(t('health.table.storage'), '<strong>' + esc(st.storage || '—') + '</strong>' + (st.shared ? '<span class="health-inline-badge">' + t('health.shared') + '</span>' : '')) +
+      healthCell(t('health.table.server'), esc(st.serverName || st.serverId || '—')) +
+      healthCell(t('health.table.node'), esc(node)) +
+      healthCell(t('health.table.type'), esc(type)) +
+      healthCell(t('health.table.usage'), '<div class="health-table-usage">' + healthMeter(ratio) + '</div>') +
+      healthCell(t('health.table.capacity'), '<span class="health-capacity">' + capacity + '</span>') +
+      healthCell(t('health.table.status'), '<span class="health-row-state ' + status.cls + '">' + esc(status.label) + '</span>') +
+    '</tr>';
+  });
+  return healthTable(headers, rows, 'health-storage-table') + healthPartialNote(errors);
 }
 
 function healthZfsHtml(pools, errors) {
-  return pools.map((p) => {
+  const headers = [t('health.table.pool'), t('health.table.node'), t('health.table.capacity'), t('health.table.health'), t('health.table.errors'), t('health.table.scrub'), t('health.table.status')];
+  const rows = pools.map((p) => {
     const state = p.detail && typeof p.detail.state === 'string' && p.detail.state !== '' ? p.detail.state : (p.health || '—');
     const bad = HEALTH_ZFS_BAD.includes(String(state).toUpperCase());
     const cap = typeof p.free === 'number' && typeof p.size === 'number' && p.size > 0 ? Math.max(0, Math.min(1, 1 - p.free / p.size)) : null;
     const scan = p.detail && p.detail.scan ? p.detail.scan : '';
-    return '<div class="health-row">' +
-      '<div class="health-row-head">' +
-        '<span class="health-row-name">' + esc(p.name) + '</span>' +
-        '<span class="health-row-state ' + (bad ? 'bad' : 'ok') + '">' + esc(state) + '</span>' +
-      '</div>' +
-      '<div class="health-row-meta">' + esc(p.node || '') + (p.frag != null ? ' · frag ' + p.frag + '%' : '') + '</div>' +
-      healthBarRow(t('health.infra.usage'), cap) +
-      (scan ? '<div class="health-row-scan">' + esc(scan) + '</div>' : '') +
-    '</div>';
-  }).join('') + healthPartialNote(errors);
+    const detail = p.detail || {};
+    const stateClass = bad ? 'bad' : String(state).toUpperCase() === 'ONLINE' || String(state).toUpperCase() === 'HEALTHY' ? 'ok' : 'warn';
+    const capacity = cap === null ? '—' : healthMeter(cap) + (p.frag != null ? '<small>frag ' + esc(String(p.frag)) + '%</small>' : '');
+    return '<tr>' +
+      healthCell(t('health.table.pool'), '<strong>' + esc(p.name || '—') + '</strong>') +
+      healthCell(t('health.table.node'), esc(p.node || '—')) +
+      healthCell(t('health.table.capacity'), '<span class="health-capacity">' + capacity + '</span>') +
+      healthCell(t('health.table.health'), '<span class="health-row-state ' + stateClass + '">' + esc(state) + '</span>') +
+      healthCell(t('health.table.errors'), esc(detail.errors || '—')) +
+      healthCell(t('health.table.scrub'), esc(scan || '—')) +
+      healthCell(t('health.table.status'), esc(detail.status || detail.action || '—')) +
+    '</tr>';
+  });
+  return healthTable(headers, rows, 'health-zfs-table') + healthPartialNote(errors);
 }
 
 /* ---------- Health V2.1: sezione Dischi / SMART ---------- */
 
 const healthDiskOpen = new Set();
+const healthDiskRawOpen = new Set();
+let healthSmartFocusKey = null;
+
+function captureHealthDiskRawState() {
+  document.querySelectorAll('#healthDiskList .health-disk-row[data-disk-key]').forEach((row) => {
+    const key = row.dataset.diskKey;
+    const raw = row.nextElementSibling && row.nextElementSibling.querySelector('details.health-disk-raw');
+    if (!raw || !raw.open) healthDiskRawOpen.delete(key);
+    else healthDiskRawOpen.add(key);
+  });
+}
+
+function restoreHealthSmartFocus() {
+  const key = healthSmartFocusKey;
+  if (!key) return;
+  healthSmartFocusKey = null;
+  const controls = Array.from(document.querySelectorAll('#healthDiskList [data-smart-action], #healthDiskList [data-disk-toggle]'));
+  const target = controls.find((el) => el.dataset.smartAction === key) || controls.find((el) => el.dataset.diskToggle === key);
+  if (target && typeof target.focus === 'function') target.focus();
+}
 
 function healthDiskSmartStatus(smart, entry, disk) {
   if (entry && entry.fetching) {
-    return '<span class="health-row-state dim">' + t('health.disk.checking') + '</span>';
+    return '<span class="health-row-state dim" data-smart-state="checking">' + t('health.disk.checking') + '</span>';
+  }
+  if (entry && entry.error) {
+    if (smart && smart.smartAvailable === false) {
+      return '<span class="health-row-state dim" data-smart-state="unavailable">' + t('health.disk.unavailable') + '</span>';
+    }
+    return '<span class="health-row-state warn" data-smart-state="unknown">' + t('health.disk.unknown') + '</span>';
   }
   if (!smart || !smart.checkedAt) {
-    return '<span class="health-row-state dim">' + t('health.disk.notChecked') + '</span>';
+    return '<span class="health-row-state dim" data-smart-state="not-checked">' + t('health.disk.notChecked') + '</span>';
   }
   if (smart.smartAvailable === false) {
-    return '<span class="health-row-state dim">' + t('health.disk.unavailable') + '</span>';
+    return '<span class="health-row-state dim" data-smart-state="unavailable">' + t('health.disk.unavailable') + '</span>';
   }
-  const cls = smart.health === 'FAILED' ? 'bad' : (smart.health === 'PASSED' || smart.health === 'OK') ? 'ok' : 'dim';
-  return '<span class="health-row-state ' + cls + '">SMART ' + esc(smart.health) + '</span>';
+  const stale = entry && entry.at && Date.now() - entry.at >= SMART_TTL_MS;
+  const normalized = String(smart.health || 'UNKNOWN').toUpperCase();
+  const cls = normalized === 'FAILED' ? 'bad' : (normalized === 'PASSED' || normalized === 'OK') ? 'ok' : 'warn';
+  const label = normalized === 'PASSED' || normalized === 'OK' ? t('health.disk.passed') : t('health.disk.unknown');
+  return '<span class="health-row-state ' + cls + '" data-smart-state="' + (stale ? 'stale' : normalized.toLowerCase()) + '">' +
+    (stale ? t('health.disk.staleLabel') : label) + '</span>';
 }
 
 function healthDiskCheckedAgo(entry) {
-  if (!entry || !entry.at) return '';
-  const mins = Math.floor((Date.now() - entry.at) / 60000);
-  const stale = Date.now() - entry.at >= SMART_TTL_MS;
+  if (!entry) return '';
+  const checkedAt = entry.lastGoodAt || (entry.data && entry.data.checkedAt ? entry.data.checkedAt * 1000 : entry.at);
+  if (!checkedAt) return '';
+  const mins = Math.floor(Math.max(0, Date.now() - checkedAt) / 60000);
+  const stale = !!entry.error || Date.now() - checkedAt >= SMART_TTL_MS;
   return '<span class="health-row-meta">' + t('health.disk.checkedAgo', { n: mins }) +
-    (stale ? ' · <span class="health-disk-stale">' + t('health.disk.stale') + '</span>' : '') + '</span>';
+    (stale ? ' · <span class="health-disk-stale">' + t('health.disk.staleLabel') + '</span>' : '') + '</span>';
 }
 
 function healthDiskHtml(disks, smartCache, errors) {
-  const servers = new Map();
+  const headers = [
+    t('health.table.disk'), t('health.table.server'), t('health.table.node'), t('health.table.type'),
+    t('health.table.model'), t('health.table.size'), t('health.table.smart'), t('health.table.temperature'),
+    t('health.table.life'), t('health.table.issues'), t('health.table.lastChecked'), t('health.table.action')
+  ];
+  const rows = [];
   for (const d of disks) {
-    if (!servers.has(d.serverId)) servers.set(d.serverId, { name: d.serverName, nodes: new Map() });
-    const srv = servers.get(d.serverId);
-    if (!srv.nodes.has(d.node)) srv.nodes.set(d.node, []);
-    srv.nodes.get(d.node).push(d);
-  }
-  let html = '';
-  for (const [sid, srv] of servers) {
-    for (const [node, nodeDisks] of srv.nodes) {
-      html += '<div class="health-server glass"><div class="health-server-head">' +
-        '<span class="health-server-name">' + esc(srv.name) + '</span>' +
-        '<span class="health-row-meta">' + esc(node) + '</span></div>';
-      for (const d of nodeDisks) {
-        const key = sid + ':' + node + ':' + d.devpath;
-        const entry = smartCache.get(key);
-        const smart = entry ? entry.data : null;
-        const open = healthDiskOpen.has(key);
-        const badges = [];
-        if (d.type) badges.push('<span class="health-badge">' + esc(String(d.type).toUpperCase()) + '</span>');
-        const extras = [];
-        if (smart && smart.checkedAt) {
-          if (typeof smart.temperature === 'number') extras.push(esc(Math.round(smart.temperature) + ' °C'));
-          if (typeof smart.wearRemaining === 'number') extras.push(t('health.disk.life') + ': ' + Math.round(smart.wearRemaining) + '%');
-        }
-        html += '<details class="health-disk"' + (open ? ' open' : '') + ' data-disk-key="' + esc(key) + '">' +
-          '<summary class="health-disk-summary">' +
-            '<span class="health-row-name">' + esc(d.devpath || '?') + '</span>' +
-            '<span class="health-row-meta">' + esc(d.model || '') + '</span>' +
-            badges.join('') +
-            healthDiskSmartStatus(smart, entry, d) +
-            (extras.length ? '<span class="health-disk-extras">' + extras.join(' · ') + '</span>' : '') +
-          '</summary>' +
-          '<div class="health-disk-body">' +
-            healthDiskCheckedAgo(entry) +
-            healthDiskDetailHtml(d, smart, entry) +
-          '</div>' +
-        '</details>';
-      }
-      html += '</div>';
+    const key = d.serverId + ':' + d.node + ':' + d.devpath;
+    const entry = smartCache.get(key);
+    const smart = entry ? entry.data : null;
+    const open = healthDiskOpen.has(key);
+    const domId = 'health-disk-detail-' + key.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const checked = smart && smart.checkedAt;
+    const temperature = checked && typeof smart.temperature === 'number' ? Math.round(smart.temperature) + ' °C' : '—';
+    const life = checked && typeof smart.wearRemaining === 'number' ? Math.round(smart.wearRemaining) + '%' : '—';
+    rows.push('<tr class="health-disk-row" data-disk-key="' + esc(key) + '">' +
+      healthCell(t('health.table.disk'), '<strong>' + esc(d.devpath || '—') + '</strong>') +
+      healthCell(t('health.table.server'), esc(d.serverName || d.serverId || '—')) +
+      healthCell(t('health.table.node'), esc(d.node || '—')) +
+      healthCell(t('health.table.type'), esc(d.type ? String(d.type).toUpperCase() : '—')) +
+      healthCell(t('health.table.model'), esc(d.model || '—')) +
+      healthCell(t('health.table.size'), typeof d.size === 'number' ? esc(fmtBytes(d.size)) : '—') +
+      healthCell(t('health.table.smart'), healthDiskSmartStatus(smart, entry, d)) +
+      healthCell(t('health.table.temperature'), esc(temperature)) +
+      healthCell(t('health.table.life'), esc(life)) +
+      healthCell(t('health.table.issues'), '<span class="health-disk-issues">' + healthDiskIssues(smart, entry) + '</span>') +
+      healthCell(t('health.table.lastChecked'), checked ? healthDiskCheckedAgo(entry) : '<span class="health-row-state dim">' + t('health.disk.notChecked') + '</span>') +
+      healthCell(t('health.table.action'), '<div class="health-disk-actions">' +
+        '<button type="button" class="ghost-btn health-disk-toggle" data-disk-toggle="' + esc(key) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + domId + '">' + t('health.disk.details') + '</button>' +
+        healthDiskActionHtml(key, smart, entry) +
+      '</div>') +
+    '</tr>');
+    if (open) {
+      rows.push('<tr class="health-disk-detail-row" id="' + domId + '" data-disk-key="' + esc(key) + '"><td colspan="12"><div class="health-disk-body">' +
+        healthDiskCheckedAgo(entry) + healthDiskDetailHtml(d, smart, entry, healthDiskRawOpen.has(key)) + '</div></td></tr>');
     }
   }
-  return html + healthPartialNote(errors);
+  return healthTable(headers, rows, 'health-disk-table') + healthPartialNote(errors);
 }
 
-function healthDiskDetailHtml(d, smart, entry) {
+function healthDiskIssues(smart, entry) {
+  if (entry && entry.error) return t('health.disk.unknown');
+  if (!smart || !smart.checkedAt) return '—';
+  const issues = [];
+  if (smart.health === 'FAILED') issues.push('SMART FAILED');
+  if (Number(smart.reallocated) > 0) issues.push('R ' + Number(smart.reallocated));
+  if (Number(smart.pending) > 0) issues.push('P ' + Number(smart.pending));
+  if (Number(smart.offlineUncorrectable) > 0) issues.push('U ' + Number(smart.offlineUncorrectable));
+  return issues.length ? esc(issues.join(' · ')) : t('health.disk.issues.none');
+}
+
+function healthDiskActionHtml(key, smart, entry) {
+  if (entry && entry.fetching) {
+    return '<button type="button" class="ghost-btn health-smart-action" data-smart-action="' + esc(key) + '" disabled>' + t('health.disk.checking') + '</button>';
+  }
+  if (entry && entry.error) {
+    return '<button type="button" class="ghost-btn health-smart-action" data-smart-action="' + esc(key) + '">' + t('health.disk.checkAgain') + '</button>';
+  }
+  const checked = !!(smart && smart.checkedAt);
+  const stale = checked && entry && entry.at && Date.now() - entry.at >= SMART_TTL_MS;
+  if (checked && !stale) return '';
+  const label = checked || (entry && entry.error) ? t('health.disk.checkAgain') : t('health.disk.check');
+  return '<button type="button" class="ghost-btn health-smart-action" data-smart-action="' + esc(key) + '">' + label + '</button>';
+}
+
+function healthDiskDetailHtml(d, smart, entry, rawOpen) {
   const rows = [
     [t('health.disk.detail.device'), d.devpath],
     [t('health.disk.detail.model'), d.model],
@@ -5537,7 +5647,7 @@ function healthDiskDetailHtml(d, smart, entry) {
   ];
   if (d.type === 'hdd' && typeof d.rpm === 'number' && d.rpm > 0) rows.push([t('health.disk.detail.rpm'), d.rpm + ' rpm']);
   if (smart && smart.checkedAt) {
-    rows.push([t('health.disk.detail.smartHealth'), 'SMART ' + smart.health]);
+    rows.push([t('health.disk.detail.smartHealth'), 'SMART ' + (entry && entry.error ? (smart.smartAvailable === false ? t('health.disk.unavailable') : t('health.disk.unknown')) : smart.health)]);
     if (typeof smart.temperature === 'number') rows.push([t('health.disk.detail.temperature'), Math.round(smart.temperature) + ' °C']);
     if (typeof smart.powerOnHours === 'number') rows.push([t('health.disk.detail.powerOnHours'), smart.powerOnHours + ' h']);
     if (typeof smart.wearRemaining === 'number') {
@@ -5550,17 +5660,21 @@ function healthDiskDetailHtml(d, smart, entry) {
   } else if (entry && entry.fetching) {
     rows.push([null, t('health.disk.checking')]);
   } else if (entry && entry.error) {
-    rows.push([null, t('health.disk.unavailable')]);
+    rows.push([null, t('health.disk.unknown')]);
   } else {
     rows.push([null, t('health.disk.notChecked')]);
   }
-  let html = rows.filter((r) => r[0] !== null || r[1] !== null)
+  if (entry && entry.error) {
+    if (!smart || !smart.checkedAt) rows.push([t('health.disk.detail.smartHealth'), smart && smart.smartAvailable === false ? t('health.disk.unavailable') : t('health.disk.unknown')]);
+    rows.push([null, entry.error]);
+  }
+  let html = '<div class="health-disk-detail-grid">' + rows.filter((r) => r[0] !== null || r[1] !== null)
     .map((r) => '<div class="health-why-row">' +
       (r[0] ? '<span class="health-why-label">' + esc(r[0]) + '</span>' : '<span class="health-why-label"></span>') +
-      '<span>' + (r[1] === null || r[1] === undefined ? '—' : r[1]) + '</span></div>').join('');
+      '<span>' + (r[1] === null || r[1] === undefined ? '—' : (typeof r[1] === 'string' && r[1].startsWith('<span') ? r[1] : esc(String(r[1])))) + '</span></div>').join('') + '</div>';
   /* Mostra SMART completo: attributi ATA (tabella) o testo NVMe/SAS, escaped */
   if (smart && (smart.rawAttributes || smart.rawText)) {
-    html += '<details class="health-disk-raw"><summary>' + t('health.disk.showAll') + '</summary>';
+    html += '<details class="health-disk-raw"' + (rawOpen ? ' open' : '') + '><summary>' + t('health.disk.showAll') + '</summary>';
     if (smart.rawAttributes) {
       html += '<div class="health-disk-raw-table-wrap"><table class="health-disk-raw-table">' +
         '<thead><tr><th>ID</th><th>' + t('health.disk.attr.name') + '</th><th>' + t('health.disk.attr.value') + '</th>' +
@@ -5603,7 +5717,7 @@ function healthBackupRows() {
       .filter((x) => Number.isFinite(x) && x > 0).includes(Number(vmid));
   });
   for (const s of (state.status && state.status.servers) || []) {
-    if (!s.online || !healthServerOk(s.id)) continue;
+    if (!s.online) continue;
     for (const nd of (s.nodes || [])) {
       for (const g of [].concat(Array.isArray(nd.vms) ? nd.vms : [], Array.isArray(nd.lxc) ? nd.lxc : [])) {
         const last = byKey.get(s.id + ':' + (g.type === 'qemu' ? 'qemu' : 'lxc') + ':' + g.id);
@@ -5625,9 +5739,10 @@ function healthBackupRows() {
   return rows;
 }
 
-function healthBackupHtml(rows, errors) {
+function healthBackupHtml(rows, errors, alerts) {
   const set = healthSettings().backupAge;
-  return rows.map((r) => {
+  const headers = [t('health.table.lastBackup'), t('health.table.server'), t('health.table.node'), t('health.table.age'), t('health.table.threshold'), t('health.table.status'), t('health.table.issues')];
+  const tableRows = rows.map((r) => {
     let cls = 'ok';
     let label;
     if (r.daysSince === null) {
@@ -5642,49 +5757,125 @@ function healthBackupHtml(rows, errors) {
     } else {
       label = t('health.backupAge.short', { days: r.daysSince });
     }
-    return '<div class="health-row">' +
-      '<div class="health-row-head">' +
-        '<span class="health-row-name">' + esc(r.name) + '</span>' +
-        '<span class="health-row-state ' + cls + '">' + esc(label) + '</span>' +
-      '</div>' +
-      '<div class="health-row-meta">' + esc(r.serverName) + ' · ' + esc(r.node) + ' · ' + (r.type === 'qemu' ? t('vms') : t('lxc')) + ' ' + r.vmid + '</div>' +
-    '</div>';
-  }).join('') + healthPartialNote(errors);
+    const failed = (alerts || []).filter((a) => a.category === 'task' && a.guestId != null && Number(a.guestId) === Number(r.vmid) && a.serverId === r.serverId).length;
+    const last = r.lastCtime ? new Date(r.lastCtime * 1000).toLocaleString(state.config.language || 'it') : '—';
+    return '<tr>' +
+      healthCell(t('health.table.lastBackup'), '<strong>' + esc(r.name) + '</strong><small>' + esc(last) + '</small>') +
+      healthCell(t('health.table.server'), esc(r.serverName)) +
+      healthCell(t('health.table.node'), esc(r.node) + ' · ' + (r.type === 'qemu' ? t('vms') : t('lxc')) + ' ' + esc(String(r.vmid))) +
+      healthCell(t('health.table.age'), esc(r.daysSince === null ? '—' : t('health.backupAge.short', { days: r.daysSince }))) +
+      healthCell(t('health.table.threshold'), esc(set.warningDays + '/' + set.criticalDays + ' g')) +
+      healthCell(t('health.table.status'), '<span class="health-row-state ' + cls + '">' + esc(label) + '</span>') +
+      healthCell(t('health.table.issues'), failed ? esc(t('health.backup.failed', { n: failed })) : '—') +
+    '</tr>';
+  });
+  return healthTable(headers, tableRows, 'health-backup-table') + healthPartialNote(errors);
 }
 
 function healthClusterHtml(entries, errors) {
-  return entries.map((c) => {
+  const headers = [t('health.table.server'), t('health.table.status'), t('health.table.resources'), t('health.table.node'), t('health.table.health')];
+  const rows = [];
+  entries.forEach((c) => {
     const services = (c.ha && Array.isArray(c.ha.services) && c.ha.services.length) ? c.ha.services : (c.haResources || []);
-    const rows = services.map((sv) => {
+    const serviceRows = services.map((sv) => {
       const st = sv.state || '?';
       const cls = st === 'error' ? 'bad' : (st === 'stopped' ? 'warn' : 'ok');
-      return '<div class="health-row">' +
-        '<div class="health-row-head">' +
-          '<span class="health-row-name">' + esc(sv.sid || '?') + '</span>' +
-          '<span class="health-row-state ' + cls + '">' + esc(st) + '</span>' +
-        '</div>' +
-        '<div class="health-row-meta">' + esc(sv.node || '') + (sv.status ? ' · ' + esc(sv.status) : '') + '</div>' +
-      '</div>';
+      return '<span class="health-cluster-resource"><strong>' + esc(sv.sid || '?') + '</strong> <span class="health-row-state ' + cls + '">' + esc(st) + '</span>' + (sv.node ? ' · ' + esc(sv.node) : '') + '</span>';
     }).join('');
-    return '<div class="health-server glass">' +
-      '<div class="health-server-head">' +
-        '<span class="health-server-name">' + esc(c.serverName || c.serverId) + '</span>' +
-        '<span class="health-server-state ' + (c.quorate === 0 ? 'offline' : 'online') + '">' + (c.quorate === 0 ? t('health.quorumLost.short') : t('health.quorumOk.short')) + '</span>' +
-      '</div>' +
-      (c.ha && c.ha.managerStatus ? '<div class="health-row-meta">' + t('health.haManager') + ': ' + esc(c.ha.managerStatus) + '</div>' : '') +
-      rows +
-    '</div>';
-  }).join('') + healthPartialNote(errors);
+    const quorumLost = c.quorate === 0;
+    const resourceState = services.some((sv) => sv.state === 'error') ? 'error' : services.some((sv) => sv.state === 'stopped') ? 'warning' : 'ok';
+    rows.push('<tr>' +
+      healthCell(t('health.table.server'), '<strong>' + esc(c.serverName || c.serverId) + '</strong>') +
+      healthCell(t('health.table.status'), '<span class="health-row-state ' + (quorumLost ? 'bad' : 'ok') + '">' + (quorumLost ? t('health.quorumLost.short') : t('health.quorumOk.short')) + '</span>') +
+      healthCell(t('health.table.resources'), serviceRows || '—') +
+      healthCell(t('health.table.node'), c.ha && c.ha.managerStatus ? esc(t('health.haManager') + ': ' + c.ha.managerStatus) : '—') +
+      healthCell(t('health.table.health'), '<span class="health-row-state ' + (resourceState === 'error' ? 'bad' : resourceState === 'warning' ? 'warn' : 'ok') + '">' + esc(resourceState) + '</span>') +
+    '</tr>');
+  });
+  return healthTable(headers, rows, 'health-cluster-table') + healthPartialNote(errors);
+}
+
+function healthPartialSources() {
+  const errors = [];
+  if (healthTaskCache && healthTaskCache.error) errors.push('tasks');
+  for (const key of ['storage', 'cluster', 'zfs', 'backups', 'disks']) {
+    const source = healthSourceCache[key];
+    if (source && source.errors && source.errors.length) errors.push(key);
+  }
+  return errors;
+}
+
+function healthSummaryItem(label, value, state, meta) {
+  return '<div class="health-infrastructure-summary-item health-summary-state--' + (state || 'neutral') + '" role="listitem">' +
+    '<span class="health-infrastructure-summary-label">' + esc(label) + '</span>' +
+    '<strong class="health-infrastructure-summary-value">' + esc(value) + '</strong>' +
+    (meta ? '<span class="health-infrastructure-summary-meta">' + esc(meta) + '</span>' : '') +
+  '</div>';
+}
+
+function healthInfrastructureSummaryHtml(h, storages, pools, backupRows, clusters, disks) {
+  const alerts = h.alerts || [];
+  const category = (name) => alerts.filter((a) => a.category === name);
+  const serverState = h.summary.serversTotal === 0 ? 'neutral' : h.summary.serversOnline === h.summary.serversTotal ? 'ok' : 'bad';
+  const storageAlerts = category('storage');
+  const storageWarning = storageAlerts.filter((a) => a.severity === 'warning').length;
+  const storageCritical = storageAlerts.filter((a) => a.severity === 'critical').length;
+  const storageInfo = storageAlerts.filter((a) => a.severity === 'info').length;
+  const storageState = storageCritical ? 'bad' : storageWarning ? 'warn' : storages.length ? 'ok' : 'neutral';
+  const storageMeta = storageCritical ? healthCount('health.critical', storageCritical) : storageWarning ? healthCount('health.warning', storageWarning) : storageInfo ? healthCount('health.info', storageInfo) : '';
+  const zfsAlerts = category('zfs');
+  const zfsState = zfsAlerts.some((a) => a.severity === 'critical') ? 'bad' : zfsAlerts.length ? 'warn' : pools.length ? 'ok' : 'neutral';
+  const zfsCritical = zfsAlerts.filter((a) => a.severity === 'critical').length;
+  const zfsWarning = zfsAlerts.filter((a) => a.severity === 'warning').length;
+  const zfsMeta = pools.length ? (zfsCritical ? healthCount('health.critical', zfsCritical) : zfsWarning ? healthCount('health.warning', zfsWarning) : t('health.online')) : t('health.status.noData');
+  const backupAlerts = category('backup');
+  const backupState = backupAlerts.some((a) => a.severity === 'critical') ? 'bad' : backupAlerts.length ? 'warn' : backupRows.length ? 'ok' : 'neutral';
+  const backupCritical = backupAlerts.filter((a) => a.severity === 'critical').length;
+  const backupWarning = backupAlerts.filter((a) => a.severity === 'warning').length;
+  const backupInfo = backupAlerts.filter((a) => a.severity === 'info').length;
+  const backupValue = backupRows.length && !backupAlerts.length ? t('health.online') : backupCritical ? healthCount('health.critical', backupCritical) : backupWarning ? healthCount('health.warning', backupWarning) : backupInfo ? healthCount('health.info', backupInfo) : t('health.status.noData');
+  const clusterLost = clusters.some((c) => c.quorate === 0);
+  const clusterState = !clusters.length ? 'neutral' : clusterLost ? 'bad' : 'ok';
+  const clusterValue = !clusters.length ? t('health.infrastructure.notApplicable') : clusterLost ? t('health.quorumLost.short') : t('health.quorumOk.short');
+  const unchecked = disks.filter((d) => {
+    const entry = healthSourceCache.smart.get(d.serverId + ':' + d.node + ':' + d.devpath);
+    return !entry || (!entry.error && (!entry.data || !entry.data.checkedAt));
+  }).length;
+  const unknown = disks.filter((d) => {
+    const entry = healthSourceCache.smart.get(d.serverId + ':' + d.node + ':' + d.devpath);
+    const smart = entry && entry.data;
+    return !!(entry && entry.error) || !!(smart && smart.checkedAt && smart.smartAvailable === false) || !!(smart && smart.checkedAt && !['PASSED', 'OK', 'FAILED'].includes(String(smart.health || '').toUpperCase()));
+  }).length;
+  const diskAlerts = category('disk');
+  const diskCritical = diskAlerts.filter((a) => a.severity === 'critical').length;
+  const diskWarning = diskAlerts.filter((a) => a.severity === 'warning' || a.severity === 'info').length;
+  const diskState = !disks.length ? 'neutral' : diskCritical ? 'bad' : diskWarning || unchecked || unknown ? 'warn' : 'ok';
+  const diskMetaParts = [];
+  if (unchecked) diskMetaParts.push(unchecked + ' · ' + t('health.summary.notChecked'));
+  if (unknown) diskMetaParts.push(unknown + ' · ' + t('health.disk.unknown'));
+  const diskMeta = diskMetaParts.length ? diskMetaParts.join(' · ') : disks.length ? t('health.summary.checked', { n: disks.length }) : t('health.status.noData');
+  return [
+    healthSummaryItem(t('health.infrastructure.server'), h.summary.serversTotal ? h.summary.serversOnline + ' / ' + h.summary.serversTotal : t('health.status.noData'), serverState, t('health.online')),
+    healthSummaryItem(t('health.infrastructure.storage'), String(storages.length), storageState, storageMeta),
+    healthSummaryItem(t('health.infrastructure.zfs'), String(pools.length), zfsState, zfsMeta),
+    healthSummaryItem(t('health.infrastructure.backup'), backupValue, backupState, backupRows.length ? t('health.table.lastBackup') : ''),
+    healthSummaryItem(t('health.infrastructure.cluster'), clusterValue, clusterState, clusters.length ? t('health.table.resources') : ''),
+    healthSummaryItem(t('health.infrastructure.disks'), String(disks.length), diskState, diskMeta),
+  ].join('');
 }
 
 function renderHealth() {
   maybeFetchHealthTasks(); /* on-demand, TTL 60s, solo a vista aperta */
   maybeFetchHealthSources(); /* storage/cluster/zfs/backup: on-demand + TTL */
   const h = state.health;
+  const healthSection = $('healthSection');
+  healthSection.setAttribute('aria-busy', 'true');
   const updatedEl = $('healthUpdated');
   if (!h) {
     $('healthBannerTitle').textContent = t('health.loading');
     $('healthBannerSub').textContent = '—';
+    $('healthBannerIcon').innerHTML = healthSvgIcon('info');
+    $('healthEmpty').querySelector('.health-empty-icon').innerHTML = healthSvgIcon('info');
     updatedEl.textContent = '—';
     $('healthAttentionSection').hidden = true;
     $('healthInfoSection').hidden = true;
@@ -5695,29 +5886,34 @@ function renderHealth() {
     $('healthDiskSection').hidden = true;
     $('healthBackupSection').hidden = true;
     $('healthClusterSection').hidden = true;
+    $('healthInfrastructureSummary').hidden = true;
     $('healthEmpty').hidden = true;
     return;
   }
-  const st = HEALTH_BANNER[h.summary.state] || HEALTH_BANNER.healthy;
+  const partial = healthPartialSources();
+  const bannerState = partial.length && h.summary.state === 'healthy' ? 'partial' : h.summary.state;
+  const st = HEALTH_BANNER[bannerState] || HEALTH_BANNER.healthy;
   const banner = $('healthBanner');
-  banner.className = 'health-banner glass health-banner--' + h.summary.state;
-  $('healthBannerIcon').textContent = st.icon;
+  banner.className = 'health-status-strip health-status-strip--' + bannerState;
+  $('healthBannerIcon').innerHTML = healthSvgIcon(st.icon);
+  $('healthEmpty').querySelector('.health-empty-icon').innerHTML = healthSvgIcon('healthy');
   $('healthBannerTitle').textContent = t(st.key);
   const parts = [];
   if (h.summary.critical) parts.push(healthCount('health.critical', h.summary.critical));
   if (h.summary.warning) parts.push(healthCount('health.warning', h.summary.warning));
+  if (partial.length) parts.push(t('health.partialErrors'));
   $('healthBannerSub').textContent = parts.length ? parts.join(' · ') : t('health.noProblems');
   const at = state.status && state.status.at ? state.status.at : Date.now();
   updatedEl.textContent = t('updated') + ' ' + new Date(at).toLocaleTimeString(state.config.language || 'it');
 
   $('healthCardCritical').textContent = String(h.summary.critical);
   $('healthCardWarning').textContent = String(h.summary.warning);
-  $('healthCardServer').textContent = h.summary.serversOnline + ' / ' + h.summary.serversTotal;
-  $('healthCardGuest').textContent = h.summary.guestsRunning + ' / ' + h.summary.guestsTotal;
+  $('healthCardInfo').textContent = String(h.summary.info);
 
   /* filtri: solo client-side, nessun fetch */
   populateHealthServerFilter();
-  $('healthFilters').hidden = !((state.status && state.status.servers) || []).length;
+  populateHealthCategoryFilter();
+  $('healthFilters').hidden = !((state.status && state.status.servers) || []).length && !h.alerts.length;
 
   const attentionTotal = h.alerts.filter((a) => a.severity === 'critical' || a.severity === 'warning');
   const infosTotal = h.alerts.filter((a) => a.severity === 'info');
@@ -5749,12 +5945,12 @@ function renderHealth() {
   $('healthAttentionSection').hidden = attentionTotal.length === 0;
   $('healthInfoSection').hidden = infosTotal.length === 0;
 
-  const infraServers = h.servers.filter((s) => healthServerOk(s.id));
+  const infraServers = h.servers;
   $('healthInfraList').innerHTML = healthInfraHtml(infraServers);
   $('healthInfraSection').hidden = infraServers.length === 0;
 
   /* storage */
-  const storages = (healthSourceCache.storage.data || []).filter((st) => healthServerOk(st.serverId));
+  const storages = healthSourceCache.storage.data || [];
   for (const st of storages) {
     st.ratio = typeof st.usedFraction === 'number' && Number.isFinite(st.usedFraction) ? st.usedFraction
       : (st.total > 0 && typeof st.used === 'number') ? st.used / st.total : null;
@@ -5764,31 +5960,39 @@ function renderHealth() {
   $('healthStorageSection').hidden = storages.length === 0;
 
   /* zfs */
-  const pools = (healthSourceCache.zfs.data || []).filter((p) => healthServerOk(p.serverId));
+  const pools = healthSourceCache.zfs.data || [];
   $('healthZfsList').innerHTML = healthZfsHtml(pools, healthSourceCache.zfs.errors);
   $('healthZfsCount').textContent = String(pools.length);
   $('healthZfsSection').hidden = pools.length === 0;
 
   /* dischi / SMART (V2.1): inventory senza smartctl; letture solo on-demand */
-  const disks = (healthSourceCache.disks.data || []).filter((d) => healthServerOk(d.serverId));
-  for (const d of disks) {
-    const dkey = d.serverId + ':' + d.node + ':' + d.devpath;
-    if (healthDiskOpen.has(dkey)) requestSmart(d.serverId, d.node, d.devpath);
-  }
+  const disks = healthSourceCache.disks.data || [];
+  captureHealthDiskRawState();
   $('healthDiskList').innerHTML = healthDiskHtml(disks, healthSourceCache.smart, healthSourceCache.disks.errors);
   $('healthDiskCount').textContent = String(disks.length);
   $('healthDiskSection').hidden = disks.length === 0;
 
   /* backup */
   const bRows = healthBackupRows();
-  $('healthBackupList').innerHTML = healthBackupHtml(bRows, healthSourceCache.backups.errors);
+  $('healthBackupList').innerHTML = healthBackupHtml(bRows, healthSourceCache.backups.errors, h.alerts);
   $('healthBackupCount').textContent = String(bRows.length);
   $('healthBackupSection').hidden = bRows.length === 0;
 
   /* cluster: presente solo se almeno un server è realmente in cluster */
-  const clusters = (healthSourceCache.cluster.data || []).filter((c) => c.cluster === true && healthServerOk(c.serverId));
+  const clusters = (healthSourceCache.cluster.data || []).filter((c) => c.cluster === true);
   $('healthClusterList').innerHTML = healthClusterHtml(clusters, healthSourceCache.cluster.errors);
   $('healthClusterSection').hidden = clusters.length === 0;
+
+  $('healthInfrastructureSummaryGrid').innerHTML = healthInfrastructureSummaryHtml(h, storages, pools, bRows, clusters, disks);
+  $('healthInfrastructureSummary').hidden = false;
+  const unchecked = disks.filter((d) => {
+    const entry = healthSourceCache.smart.get(d.serverId + ':' + d.node + ':' + d.devpath);
+    return !entry || (!entry.error && (!entry.data || !entry.data.checkedAt));
+  }).length;
+  $('healthCardNotChecked').textContent = String(unchecked);
+  const partialEl = $('healthPartialSummary');
+  partialEl.hidden = partial.length === 0;
+  partialEl.innerHTML = partial.length ? '<span class="health-inline-icon" aria-hidden="true">' + healthSvgIcon('warning') + '</span><span>' + t('health.partialErrors') + '</span>' : '';
 
   /* stato iniziale aperto/collassato: solo al primo render con le fonti
      on-demand arrivate; dopo, il toggle dell'utente non viene più toccato */
@@ -5808,10 +6012,14 @@ function renderHealth() {
     }
   }
 
-  $('healthEmpty').hidden = attentionTotal.length > 0 || infosTotal.length > 0;
+  const hasResourceData = h.servers.length || storages.length || pools.length || disks.length || bRows.length || clusters.length;
+  const noIssues = attentionTotal.length === 0 && infosTotal.length === 0;
+  $('healthEmpty').hidden = !noIssues || !!hasResourceData;
+  if (!$('healthEmpty').hidden) $('healthEmpty').querySelector('[data-i18n]').textContent = partial.length ? t('health.status.noData') : t('health.empty');
 
   const taskNote = $('healthTaskNote');
   taskNote.hidden = !healthTaskCache.error;
+  healthSection.setAttribute('aria-busy', (healthTaskCache.fetching || ['storage', 'cluster', 'zfs', 'backups', 'disks'].some((k) => healthSourceCache[k].fetching)) ? 'true' : 'false');
 }
 
 function healthGuestModes() {
@@ -5858,7 +6066,10 @@ function refreshHealthFromTasks() {
    seconda valutazione ammessa, mai una duplicazione nello stesso status tick. */
 function refreshHealthFromExtras() {
   state.health = evaluateHealth(state.status, healthGuestModes(), healthTaskCache.data || [], healthExtrasPayload(), healthSettings());
-  if (currentView === 'health') renderHealth();
+  if (currentView === 'health') {
+    renderHealth();
+    restoreHealthSmartFocus();
+  }
 }
 
 /* ---------- fonti on-demand Health V2: fetch solo a vista aperta, TTL ----------
@@ -5961,6 +6172,7 @@ function pumpSmartQueue() {
       entry.data = d.smart || null;
       entry.error = entry.data && entry.data.smartAvailable === false ? 'SMART non disponibile' : null;
       entry.at = Date.now();
+      entry.lastGoodAt = entry.error ? (entry.lastGoodAt || (entry.data && entry.data.checkedAt ? entry.data.checkedAt * 1000 : 0)) : entry.at;
     } catch (e) {
       entry.error = e.message;
       entry.at = Date.now();
@@ -5979,7 +6191,7 @@ function requestSmart(serverId, node, devpath) {
   const key = serverId + ':' + node + ':' + devpath;
   const entry = smartEntry(key);
   const now = Date.now();
-  if (entry.data && now - entry.at < SMART_TTL_MS) return; /* fresca */
+  if (entry.data && !entry.error && now - entry.at < SMART_TTL_MS) return; /* fresca */
   if (entry.fetching) return; /* già in coda/in volo */
   smartQueue.push({ key, serverId, node, devpath });
   pumpSmartQueue();
@@ -6171,11 +6383,65 @@ $('healthServerFilter').addEventListener('change', () => {
   if (currentView === 'health') renderHealth();
 });
 
+$('healthCategoryFilter').addEventListener('change', () => {
+  healthFilters.category = $('healthCategoryFilter').value;
+  if (currentView === 'health') renderHealth();
+});
+
+$('healthFilterReset').addEventListener('click', () => {
+  healthFilters.severity = 'all';
+  healthFilters.server = 'all';
+  healthFilters.category = 'all';
+  $('healthServerFilter').value = 'all';
+  $('healthCategoryFilter').value = 'all';
+  document.querySelectorAll('#healthSeverityFilter .health-filter-btn').forEach((b) => {
+    const active = b.dataset.sev === 'all';
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  if (currentView === 'health') renderHealth();
+});
+
+$('healthSummary').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-health-summary-severity]');
+  if (!btn) return;
+  const severity = btn.dataset.healthSummarySeverity;
+  healthFilters.severity = severity;
+  document.querySelectorAll('#healthSeverityFilter .health-filter-btn').forEach((b) => {
+    const active = b.dataset.sev === severity;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  if (currentView === 'health') renderHealth();
+});
+
 /* espansione disco: fetch SMART on-demand (coda, concorrenza max 1).
    Il toggle NATIVO è disabilitato con preventDefault: lo stato aperto/chiuso
    è interamente controllato dal render (evita le raffiche di eventi toggle
    generate dalla sostituzione del DOM a ogni refresh). */
 $('healthDiskList').addEventListener('click', (e) => {
+  const smartAction = e.target && e.target.closest ? e.target.closest('[data-smart-action]') : null;
+  if (smartAction) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (smartAction.disabled) return;
+    const parts = smartAction.dataset.smartAction.split(':');
+    healthSmartFocusKey = smartAction.dataset.smartAction;
+    requestSmart(parts[0], parts[1], parts.slice(2).join(':'));
+    if (currentView === 'health') renderHealth();
+    return;
+  }
+  const diskToggle = e.target && e.target.closest ? e.target.closest('[data-disk-toggle]') : null;
+  if (diskToggle) {
+    e.preventDefault();
+    e.stopPropagation();
+    const key = diskToggle.dataset.diskToggle;
+    if (!key) return;
+    if (healthDiskOpen.has(key)) healthDiskOpen.delete(key);
+    else healthDiskOpen.add(key);
+    if (currentView === 'health') renderHealth();
+    return;
+  }
   const det = e.target && e.target.closest ? e.target.closest('details.health-disk') : null;
   const sum = e.target && e.target.closest ? e.target.closest('details.health-disk > summary.health-disk-summary') : null;
   if (!det || !sum) return;
@@ -6186,8 +6452,6 @@ $('healthDiskList').addEventListener('click', (e) => {
     healthDiskOpen.delete(key);
   } else {
     healthDiskOpen.add(key);
-    const parts = key.split(':');
-    requestSmart(parts[0], parts[1], parts.slice(2).join(':'));
   }
   if (currentView === 'health') renderHealth();
 }, true);
@@ -6195,6 +6459,16 @@ $('healthDiskList').addEventListener('click', (e) => {
 /* accessibilità tastiera: Enter/Spazio sul summary (l'attivazione nativa
    del summary non emette click in tutti i browser) */
 $('healthDiskList').addEventListener('keydown', (e) => {
+  const smartAction = e.target && e.target.closest ? e.target.closest('[data-smart-action]') : null;
+  if (smartAction && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    if (smartAction.disabled) return;
+    const parts = smartAction.dataset.smartAction.split(':');
+    healthSmartFocusKey = smartAction.dataset.smartAction;
+    requestSmart(parts[0], parts[1], parts.slice(2).join(':'));
+    if (currentView === 'health') renderHealth();
+    return;
+  }
   if (e.key !== 'Enter' && e.key !== ' ') return;
   const sum = e.target && e.target.closest ? e.target.closest('details.health-disk > summary.health-disk-summary') : null;
   if (!sum) return;
@@ -6207,8 +6481,6 @@ $('healthDiskList').addEventListener('keydown', (e) => {
     healthDiskOpen.delete(key);
   } else {
     healthDiskOpen.add(key);
-    const parts = key.split(':');
-    requestSmart(parts[0], parts[1], parts.slice(2).join(':'));
   }
   if (currentView === 'health') renderHealth();
 }, true);
