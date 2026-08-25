@@ -598,6 +598,7 @@ function applyLanguage() {
   $('tourNext').textContent = t('tour.next');
   if (tourIndex >= 0) showTourStep(tourIndex);
   updateTourBadge();
+  syncPrimaryNavView(currentView);
   renderAll();
 }
 
@@ -610,10 +611,19 @@ let currentView = 'dashboard';
 function syncPrimaryNavView(view) {
   document.querySelectorAll('.primary-nav-item').forEach((item) => {
     const active = item.dataset.view === view;
+    const label = item.querySelector('.primary-nav-label');
+    const labelText = label ? label.textContent.trim() : '';
     item.classList.toggle('active', active);
+    if (labelText) {
+      item.title = labelText;
+      item.setAttribute('aria-label', labelText);
+    }
     if (active) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
+    if (active && labelText && $('pageTitle')) $('pageTitle').textContent = labelText;
   });
+  const pageSubtitle = $('pageSubtitle');
+  if (pageSubtitle) pageSubtitle.hidden = view !== 'dashboard';
 }
 
 function initPrimaryNav() {

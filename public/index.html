@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NodePilot</title>
   <meta name="description" content="Self-hosted Proxmox Infrastructure Dashboard">
-  <meta name="theme-color" content="#0b1226">
+  <meta name="theme-color" content="#0b1119">
   <link rel="manifest" href="manifest.json?v=2">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="NodePilot">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="style.css?v=27">
+  <link rel="stylesheet" href="style.css?v=28">
   <script>
     /* applica il tema prima del render per evitare il flash del tema sbagliato */
     (function () {
@@ -36,7 +36,7 @@
     <div class="grid-overlay"></div>
   </div>
 
-  <header class="topbar">
+  <aside class="app-sidebar" id="appSidebar">
     <div class="brand">
       <div class="logo">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -64,7 +64,44 @@
         <h1>Node<span>Pilot</span></h1>
         <p id="subtitle">Connessione in corso…</p>
       </div>
+    </div>
+
+    <nav class="primary-nav" id="mainNav" aria-label="Navigazione principale">
+      <div class="primary-nav-bar">
+        <button type="button" class="primary-nav-item active" data-view="dashboard" aria-current="page" title="Dashboard">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2-2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+          <span class="primary-nav-label" data-i18n="nav.dashboard.text">Dashboard</span>
+          <span class="primary-nav-indicator" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="primary-nav-item" data-view="health" title="Monitoraggio">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+          <span class="primary-nav-label" data-i18n="nav.health.text">Monitoraggio</span>
+          <span class="primary-nav-indicator" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="primary-nav-item" data-view="backup" title="Backup &amp; Snapshot">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"></ellipse><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"></path></svg>
+          <span class="primary-nav-label" data-i18n="nav.backup.text">Backup &amp; Snapshot</span>
+          <span class="primary-nav-mobile-label" aria-hidden="true">Backup</span>
+          <span class="primary-nav-indicator" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="primary-nav-item" data-view="logs" title="Log Proxmox">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>
+          <span class="primary-nav-label" data-i18n="nav.logs.text">Log Proxmox</span>
+          <span class="primary-nav-indicator" aria-hidden="true"></span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="sidebar-footer">
       <span class="version-badge" id="versionBadge" hidden></span>
+    </div>
+  </aside>
+
+  <header class="topbar">
+    <div class="topbar-page">
+      <span class="topbar-mobile-brand" aria-label="NodePilot">NodePilot</span>
+      <h1 id="pageTitle">Dashboard</h1>
+      <p id="pageSubtitle" data-i18n="page.dashboard.subtitle">Panoramica infrastruttura Proxmox</p>
     </div>
     <div class="topbar-right">
       <span class="mini-status" id="miniStatus" title="Stato server" hidden></span>
@@ -97,31 +134,6 @@
       </button>
     </div>
   </header>
-
-  <nav class="primary-nav" id="mainNav" aria-label="Navigazione principale">
-    <div class="primary-nav-bar">
-      <button type="button" class="primary-nav-item active" data-view="dashboard" aria-current="page">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2-2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
-        <span class="primary-nav-label" data-i18n="nav.dashboard.text">Dashboard</span>
-        <span class="primary-nav-indicator" aria-hidden="true"></span>
-      </button>
-      <button type="button" class="primary-nav-item" data-view="health">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-        <span class="primary-nav-label" data-i18n="nav.health.text">Monitoraggio</span>
-        <span class="primary-nav-indicator" aria-hidden="true"></span>
-      </button>
-      <button type="button" class="primary-nav-item" data-view="backup">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"></ellipse><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"></path></svg>
-        <span class="primary-nav-label" data-i18n="nav.backup.text">Backup &amp; Snapshot</span>
-        <span class="primary-nav-indicator" aria-hidden="true"></span>
-      </button>
-      <button type="button" class="primary-nav-item" data-view="logs">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>
-        <span class="primary-nav-label" data-i18n="nav.logs.text">Log Proxmox</span>
-        <span class="primary-nav-indicator" aria-hidden="true"></span>
-      </button>
-    </div>
-  </nav>
 
   <div class="notif-panel glass" id="notifPanel" hidden role="region" aria-label="Notifiche" aria-live="polite">
     <div class="notif-panel-head">
@@ -1166,11 +1178,11 @@
   </div>
 
   <link rel="stylesheet" href="vendor/xterm.css">
-  <script src="i18n.js?v=23"></script>
+  <script src="i18n.js?v=24"></script>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/xterm-addon-fit.js"></script>
   <script src="health-core.js?v=1"></script>
-  <script src="app.js?v=35"></script>
+  <script src="app.js?v=37"></script>
   <script src="vnc-console.js?v=3"></script>
 </body>
 </html>
