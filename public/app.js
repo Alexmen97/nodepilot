@@ -1554,12 +1554,18 @@ function renderStats() {
   const nodes = servers.flatMap((x) => x.nodes || []);
   const guests = nodes.flatMap((n) => [...(n.vms || []), ...(n.lxc || [])]);
   const running = guests.filter((g) => g.status === 'running');
+  const onlineServers = servers.filter((server) => server.online !== false).length;
+  const runningVms = running.filter((g) => g.type === 'qemu').length;
+  const runningLxc = running.filter((g) => g.type === 'lxc').length;
   const cpuAvg = nodes.length ? nodes.reduce((a, n) => a + (n.cpu || 0), 0) / nodes.length : 0;
   const ramAvg = nodes.length ? nodes.reduce((a, n) => a + (n.maxmem ? (n.mem || 0) / n.maxmem : 0), 0) / nodes.length : 0;
 
   animateNumber($('statServersVal'), servers.length);
-  animateNumber($('statVmsVal'), running.filter((g) => g.type === 'qemu').length);
-  animateNumber($('statLxcVal'), running.filter((g) => g.type === 'lxc').length);
+  animateNumber($('statVmsVal'), runningVms);
+  animateNumber($('statLxcVal'), runningLxc);
+  $('statServersMeta').textContent = onlineServers + ' ' + t('stat.online');
+  $('statVmsMeta').textContent = runningVms + ' ' + t('stat.running');
+  $('statLxcMeta').textContent = runningLxc + ' ' + t('stat.running');
   $('statCpuVal').textContent = fmtPct(cpuAvg);
   $('statRamVal').textContent = fmtPct(ramAvg);
 
@@ -1568,7 +1574,7 @@ function renderStats() {
   if (state.history.cpu.length > 40) state.history.cpu.shift();
   if (state.history.ram.length > 40) state.history.ram.shift();
   drawSpark('sparkCpu', state.history.cpu, '#4f8cff');
-  drawSpark('sparkRam', state.history.ram, '#7c5cff');
+  drawSpark('sparkRam', state.history.ram, '#59a8df');
 }
 
 function animateNumber(el, target) {
@@ -1591,8 +1597,9 @@ function guestActionsHtml(g, key) {
   const paused = g.status === 'paused';
   const stopped = g.status === 'stopped';
   const busy = state.busy.has(key);
+  const safeKey = esc(key);
   const btn = (action, label, cls, disabled) =>
-    '<button class="' + (cls || '') + '" data-action="' + action + '" data-key="' + key + '"' + (disabled || busy ? ' disabled' : '') + '>' + label + '</button>';
+    '<button type="button" class="' + (cls || '') + '" data-action="' + action + '" data-key="' + safeKey + '"' + (disabled || busy ? ' disabled' : '') + '>' + label + '</button>';
   let html = '';
   if (running) {
     html += btn('shutdown', t('action.shutdown'), 'danger');
@@ -1604,11 +1611,24 @@ function guestActionsHtml(g, key) {
   } else if (stopped) {
     html += btn('start', '▶ ' + t('action.start'), '');
   }
-  /* pulsante Shell solo per LXC: disponibile se running, disabilitato se stopped */
+
+  let primary = '';
+  /* Console/Shell restano le stesse entry point già supportate dal dettaglio. */
   if (g.type === 'lxc') {
-    html += '<button type="button" class="shell-btn" data-shell="' + key + '"' + (running ? '' : ' disabled title="' + t('shell.needStart') + '"') + '>>_ ' + t('shell.open') + '</button>';
+    primary = '<button type="button" class="guest-primary-action shell-btn" data-shell="' + safeKey + '"' + (running ? '' : ' disabled title="' + esc(t('shell.needStart')) + '"') + ' aria-label="' + esc(t('shell.open')) + '">' +
+      '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 9 12 5 16"></polyline><line x1="12" y1="16" x2="19" y2="16"></line></svg><span class="action-label">' + t('shell.open') + '</span></button>';
+  } else if (g.type === 'qemu') {
+    primary = '<button type="button" class="guest-primary-action console-btn" data-vnc="' + safeKey + '"' + (running ? '' : ' disabled title="' + esc(t('vnc.needStart')) + '"') + ' aria-label="' + esc(t('vnc.open')) + '">' +
+      '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg><span class="action-label">' + t('vnc.open') + '</span></button>';
   }
-  return html;
+
+  return '<div class="guest-primary-actions">' + primary + '</div>' +
+    '<details class="guest-action-menu">' +
+      '<summary class="guest-overflow-btn" aria-label="' + esc(t('guest.actions')) + '">' +
+        '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>' +
+      '</summary>' +
+      '<div class="guest-action-list">' + html + '</div>' +
+    '</details>';
 }
 
 function guestCardHtml(g, i, key) {
@@ -1617,27 +1637,26 @@ function guestCardHtml(g, i, key) {
   const balloon = g.type === 'qemu' && g.maxmem > 0 && g.mem > g.maxmem;
   const barPct = Math.min(1, memPct);
   const diskPct = g.maxdisk ? g.disk / g.maxdisk : 0;
-  const icon = g.type === 'lxc' ? '📦' : '💻';
-  return '<div class="guest-card ' + g.status + '" data-status="' + g.status + '" data-key="' + esc(key) + '" style="animation-delay:' + (i * 0.06) + 's">' +
+  const icon = g.type === 'lxc'
+    ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"></path><path d="m4.5 7.5 7.5 4 7.5-4M12 12v9"></path></svg>'
+    : '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>';
+  return '<div class="guest-card ' + g.status + '" role="listitem" data-status="' + g.status + '" data-key="' + esc(key) + '">' +
     '<div class="guest-top">' +
       '<div class="guest-icon">' + icon + '</div>' +
       '<div style="min-width:0">' +
         '<div class="guest-name" title="' + esc(g.name) + '">' + esc(g.name) + '</div>' +
         '<div class="guest-meta">' + (g.type === 'lxc' ? t('lxc') : t('vms')) + ' · ' + t('id') + ' ' + g.id + ' · ' + (g.cpus || 1) + ' ' + t('vcpu') + '</div>' +
       '</div>' +
-      '<span class="guest-status">' + esc(g.status) + '</span>' +
     '</div>' +
+    '<div class="guest-status-cell"><span class="guest-status"><span class="guest-status-dot" aria-hidden="true"></span>' + esc(g.status) + '</span></div>' +
     '<div class="guest-bars">' +
       '<div class="mini-bar"><span class="m-label">' + t('cpu') + '</span><div class="bar"><div class="bar-fill ' + barClass(g.cpu) + '" data-metric="cpu" style="transform:scaleX(' + (g.cpu || 0) + ')"></div></div><span class="m-value" data-metric="cpu">' + fmtPct(g.cpu) + '</span></div>' +
       '<div class="mini-bar"><span class="m-label">' + t('ram') + '</span>' + (balloon ? '<span class="balloon-badge">' + t('gd.balloon') + '</span>' : '') + '<div class="bar"><div class="bar-fill ' + barClass(barPct) + '" data-metric="mem" style="transform:scaleX(' + (barPct || 0) + ')"></div></div><span class="m-value" data-metric="mem">' + fmtBytes(g.mem) + '</span></div>' +
       '<div class="mini-bar"><span class="m-label">' + t('disk') + '</span><div class="bar"><div class="bar-fill ' + barClass(diskPct) + '" data-metric="disk" style="transform:scaleX(' + (diskPct || 0) + ')"></div></div><span class="m-value" data-metric="disk">' + fmtPct(diskPct) + '</span></div>' +
     '</div>' +
-    '<div class="guest-net">' +
-      '<span data-net="in">↓ RX <b>' + fmtRate(g.netin) + '</b></span>' +
-      '<span data-net="out">↑ TX <b>' + fmtRate(g.netout) + '</b></span>' +
-      '<span data-net="up">⏱ <b>' + fmtUptime(g.uptime) + '</b></span>' +
-    '</div>' +
+    '<div class="guest-uptime-cell"><span class="guest-cell-label">' + t('gd.uptime') + '</span><span class="guest-uptime-value" data-net="up"><b>' + fmtUptime(g.uptime) + '</b></span></div>' +
     '<div class="guest-actions">' + guestActionsHtml(g, key) + '</div>' +
+    '<div class="guest-net"><span data-net="in">RX <b>' + fmtRate(g.netin) + '</b></span><span data-net="out">TX <b>' + fmtRate(g.netout) + '</b></span></div>' +
   '</div>';
 }
 
@@ -1656,33 +1675,38 @@ function buildServersHtml(servers) {
       const lxcs = (n.lxc || []).slice().sort((a, b) => a.id - b.id);
       const cpuPct = n.cpu || 0;
       const memPct = n.maxmem ? n.mem / n.maxmem : 0;
+      const rootfs = n.rootfs && Number(n.rootfs.total) > 0 ? n.rootfs : null;
+      const storagePct = rootfs ? Math.max(0, Math.min(1, Number(n.rootfs.used || 0) / Number(n.rootfs.total))) : 0;
       const cpuTitle = nodeCpuModel(n);
       const cpuLabel = nodeCpuLabel(n);
       return '<div class="node-stats">' +
-        '<div class="node-stat" title="' + esc(cpuTitle) + '"><div class="label">CPU · ' + esc(n.name) + '</div><div class="value">' + fmtPct(cpuPct) + ' · ' + cpuLabel + '</div>' +
+        '<div class="node-stat" title="' + esc(cpuTitle) + '"><div class="label">' + t('cpu') + '</div><div class="value">' + fmtPct(cpuPct) + ' · ' + cpuLabel + '</div>' +
           '<div class="bar"><div class="bar-fill ' + barClass(cpuPct) + '" data-metric="cpu" style="transform:scaleX(' + (cpuPct || 0) + ')"></div></div></div>' +
-        '<div class="node-stat"><div class="label">RAM · ' + esc(n.name) + '</div><div class="value">' + fmtBytes(n.mem) + ' / ' + fmtBytes(n.maxmem) + '</div>' +
+        '<div class="node-stat"><div class="label">' + t('ram') + '</div><div class="value">' + fmtPct(memPct) + ' · ' + fmtBytes(n.mem) + ' / ' + fmtBytes(n.maxmem) + '</div>' +
           '<div class="bar"><div class="bar-fill ' + barClass(memPct) + '" data-metric="mem" style="transform:scaleX(' + (memPct || 0) + ')"></div></div></div>' +
+        '<div class="node-stat"><div class="label">' + t('health.section.storage') + '</div><div class="value">' + (rootfs ? fmtPct(storagePct) + ' · ' + fmtBytes(n.rootfs.used) + ' / ' + fmtBytes(n.rootfs.total) : '—') + '</div>' +
+          '<div class="bar"><div class="bar-fill" data-metric="storage" style="transform:scaleX(' + (storagePct || 0) + ')"></div></div></div>' +
       '</div>' +
-      '<div class="guests">' +
+      '<div class="guests" role="list" aria-label="' + esc(t('dashboard.guests')) + '">' +
+        '<div class="guest-list-head" aria-hidden="true"><span>' + t('dashboard.guests') + '</span><span>' + t('status') + '</span><span>' + t('cpu') + ' / ' + t('ram') + ' / ' + t('disk') + '</span><span>' + t('gd.uptime') + '</span><span>' + t('guest.actions') + '</span></div>' +
         vms.map((g, i) => guestCardHtml(g, i, guestKey(g))).join('') +
         lxcs.map((g, i) => guestCardHtml(g, i + vms.length, guestKey(g))).join('') +
       '</div>';
     }).join('');
     const online = server.online !== false;
-    return '<div class="server-card glass ' + (online ? '' : 'offline') + '" style="animation-delay:' + (si * 0.1) + 's">' +
+    return '<div class="server-card glass ' + (online ? '' : 'offline') + '">' +
       '<div class="server-head">' +
         '<div class="server-title">' +
-          '<div class="server-avatar">🖥️</div>' +
+          '<div class="server-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></div>' +
           '<div style="min-width:0">' +
             '<div class="server-name">' + esc(server.name) + '</div>' +
             '<div class="server-url">' + esc(server.url || '') + '</div>' +
           '</div>' +
         '</div>' +
         '<span class="server-badge"><span class="dot"></span>' + (online ? t('online') : t('offline')) + '</span>' +
-        '<button type="button" class="server-edit-btn" data-edit-server="' + esc(server.id) + '" title="Modifica server" aria-label="Modifica server">✏️</button>' +
+        '<button type="button" class="server-edit-btn" data-edit-server="' + esc(server.id) + '" title="Modifica server" aria-label="Modifica server"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"></path></svg></button>' +
       '</div>' +
-      (server.error ? '<div class="server-error">⚠️ ' + esc(server.error) + '</div>' : '') +
+      (server.error ? '<div class="server-error"><span class="server-error-icon" aria-hidden="true">!</span>' + esc(server.error) + '</div>' : '') +
       nodeHtml +
     '</div>';
   }).join('');
@@ -1706,16 +1730,16 @@ function updateServers(servers) {
     const online = server.online !== false;
     card.classList.toggle('offline', !online);
     const badge = card.querySelector('.server-badge');
-    if (badge) badge.innerHTML = '<span class="dot"></span>' + (online ? 'Online' : 'Offline');
+    if (badge) badge.innerHTML = '<span class="dot"></span>' + (online ? t('online') : t('offline'));
     const errEl = card.querySelector('.server-error');
     if (server.error) {
       if (!errEl) {
         const div = document.createElement('div');
         div.className = 'server-error';
-        div.textContent = '⚠️ ' + server.error;
+        div.innerHTML = '<span class="server-error-icon" aria-hidden="true">!</span>' + esc(server.error);
         card.insertBefore(div, card.querySelector('.node-stats'));
       } else {
-        errEl.textContent = '⚠️ ' + server.error;
+        errEl.innerHTML = '<span class="server-error-icon" aria-hidden="true">!</span>' + esc(server.error);
       }
     } else if (errEl) {
       errEl.remove();
@@ -1733,8 +1757,16 @@ function updateServers(servers) {
         setBar(stats[0].querySelector('.bar-fill'), cpuPct);
       }
       if (stats[1]) {
-        stats[1].querySelector('.value').textContent = fmtBytes(n.mem) + ' / ' + fmtBytes(n.maxmem);
+        stats[1].querySelector('.value').textContent = fmtPct(memPct) + ' · ' + fmtBytes(n.mem) + ' / ' + fmtBytes(n.maxmem);
         setBar(stats[1].querySelector('.bar-fill'), memPct);
+      }
+      if (stats[2]) {
+        const rootfs = n.rootfs && Number(n.rootfs.total) > 0 ? n.rootfs : null;
+        const storagePct = rootfs ? Math.max(0, Math.min(1, Number(n.rootfs.used || 0) / Number(n.rootfs.total))) : 0;
+        stats[2].querySelector('.value').textContent = rootfs ? fmtPct(storagePct) + ' · ' + fmtBytes(n.rootfs.used) + ' / ' + fmtBytes(n.rootfs.total) : '—';
+        const storageFill = stats[2].querySelector('.bar-fill');
+        storageFill.className = 'bar-fill';
+        storageFill.style.transform = 'scaleX(' + storagePct + ')';
       }
       const guestsWrap = nodeStats.nextElementSibling;
       if (!guestsWrap) return;
@@ -1805,8 +1837,11 @@ function renderServers() {
   }
   const servers = s.servers || [];
   if (!servers.length) {
-    grid.innerHTML = '<div class="glass" style="grid-column:1/-1;padding:40px;text-align:center;color:var(--text-dim)">' +
-      t('empty.servers') + '</div>';
+    grid.innerHTML = '<div class="dashboard-empty-state" role="status">' +
+      '<div class="dashboard-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path><path d="M12 8v4M10 10h4"></path></svg></div>' +
+      '<div class="dashboard-empty-copy"><h3>' + t('empty.servers') + '</h3><p>' + t('empty.servers.hint') + '</p></div>' +
+      '<button type="button" class="primary-btn empty-state-action" data-open-add-server><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>' + t('add.server') + '</button>' +
+    '</div>';
     return;
   }
   const sig = serversSignature(servers);
@@ -2928,8 +2963,14 @@ $('btnSettings').onclick = () => {
 $('btnAddServer').onclick = () => openServerModal('add');
 
 document.addEventListener('click', (e) => {
+  const addServerBtn = e.target.closest('[data-open-add-server]');
+  if (addServerBtn) {
+    openServerModal('add');
+    return;
+  }
+
   const card = e.target.closest('.guest-card');
-  if (card && !e.target.closest('button')) {
+  if (card && !e.target.closest('button, .guest-action-menu')) {
     const key = card.dataset.key;
     if (key) {
       const [serverId, node, type, vmid] = key.split(':');
